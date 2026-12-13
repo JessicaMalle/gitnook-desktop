@@ -1,4 +1,7 @@
-# GitNook Desktop
+<div align="center">
+  <img src="https://raw.githubusercontent.com/JessicaMalle/gitnook-desktop/main/docs/nooki.png" alt="Nooki — GitNook Desktop mascot" width="132" />
+  <h1>GitNook Desktop</h1>
+</div>
 
 A visual Git client for **macOS** (Dock + Menu Bar), inspired by GitButler with **Lucide** icons, lightweight AI commits, and multi-remote sync.
 

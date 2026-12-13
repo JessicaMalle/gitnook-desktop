@@ -1,4 +1,4 @@
-import { EyeOff, FileCode2, FileText, FolderGit2, GitCommitHorizontal, Loader2, Sparkles } from "lucide-react";
+import { EyeOff, FileCode2, FileText, FolderGit2, GitCommitHorizontal, Loader2 } from "lucide-react";
 import type { ChangedFile, CommitInfo } from "../types";
 
 interface DiffViewerProps {
@@ -150,9 +150,7 @@ export function DiffViewer({
           </div>
         ) : !hasSelection ? (
           <div className="empty-state">
-            <div className="empty-icon">
-              <Sparkles size={22} />
-            </div>
+            <img src="/nooki.png" alt="Nooki" className="empty-mascot" />
             <div style={{ fontSize: 15, fontWeight: 650, color: "var(--text-primary)" }}>
               GitNook Desktop prêt
             </div>
