@@ -4,9 +4,13 @@ Client Git visuel pour **macOS** (Dock + barre de menus), inspiré de GitButler 
 
 ## Aperçu
 
-| Mode sombre (Changements & Diff) | Mode clair (Historique & Commits) |
-| :---: | :---: |
-| ![GitNook Desktop Dark](docs/screenshots/desktop-dark.png) | ![GitNook Desktop Light](docs/screenshots/desktop-light.png) |
+**Mode sombre (Changements, Diff & Multi-remotes)**
+
+![GitNook Desktop Dark](https://raw.githubusercontent.com/JessicaMalle/gitnook-desktop/main/docs/screenshots/desktop-dark.png)
+
+**Mode clair (Historique & Commits)**
+
+![GitNook Desktop Light](https://raw.githubusercontent.com/JessicaMalle/gitnook-desktop/main/docs/screenshots/desktop-light.png)
 
 ## Écosystème GitNook
 
