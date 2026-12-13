@@ -1,49 +1,48 @@
 # GitNook Desktop
 
-Client Git visuel pour **macOS** (Dock + barre de menus), inspiré de GitButler avec icônes **Lucide**, commits IA par modèle léger et synchronisation multi-remotes.
+A visual Git client for **macOS** (Dock + Menu Bar), inspired by GitButler with **Lucide** icons, lightweight AI commits, and multi-remote sync.
 
-## Aperçu
+## Preview
 
-**Mode sombre (Changements, Diff & Multi-remotes)**
+**Dark Mode (Changes, Diff & Multi-Remotes)**
 
 ![GitNook Desktop Dark](https://raw.githubusercontent.com/JessicaMalle/gitnook-desktop/main/docs/screenshots/desktop-dark.png)
 
-**Mode clair (Historique & Commits)**
+**Light Mode (History & Commits)**
 
 ![GitNook Desktop Light](https://raw.githubusercontent.com/JessicaMalle/gitnook-desktop/main/docs/screenshots/desktop-light.png)
 
-## Écosystème GitNook
+## GitNook Ecosystem
 
-- **Serveur auto-hébergé** : [JessicaMalle/gitnook](https://github.com/JessicaMalle/gitnook) — *« Not GitHub, just enough. »* (binaire Rust + SQLite + SSH + Docker).
-- **Client Desktop** : ce dépôt — gère tes diffs, historique, commits IA et pousse vers GitHub + ton instance GitNook en un clic.
+- **Self-hosted Server**: [JessicaMalle/gitnook](https://github.com/JessicaMalle/gitnook) — *"Not GitHub, just enough."* (single Rust binary + SQLite + embedded SSH + Docker).
+- **Desktop Client**: this repository — inspect diffs, browse commit history, generate lightweight AI commits, and push to GitHub + your own GitNook server in one click.
 
-## Fonctionnalités
+## Features
 
-- **Commit IA en 1 clic** : analyse `git status` & `git diff`, découpe en plusieurs commits logiques si besoin, et force systématiquement le modèle le plus léger disponible (`agy`, `claude`, Gemini/Anthropic/OpenAI API).
-- **Commit manuel** : rédaction du message + description et sélection fine des fichiers à commiter.
-- **Multi-remotes (« Ceinture & Bretelles »)** : bouton **Push** avec cible mémorisée par projet (*Tout pousser* ou un remote précis), état `↑` / `↓` par remote, Fetch global et Pull.
-- **Liaison GitNook en 1 clic** : configure l'URL de ton serveur GitNook + ton token HTTP (`gnp_...`) dans les Réglages pour créer/lier un dépôt sans jamais stocker le token dans `.git/config`.
-- **Dock & Barre de menus macOS** : icône en haut de l'écran pour Commit IA / Push / ouvrir la fenêtre.
+- **1-Click AI Commit**: inspects `git status` & `git diff`, splits unrelated changes into logical commits, and automatically enforces the lightest available model (`agy`, `claude`, Gemini / Anthropic / OpenAI APIs).
+- **Manual Commit**: write your own commit message + description and pick individual files with checkboxes.
+- **Multi-Remotes ("Belt & Suspenders")**: **Push** button with per-project saved target (*Push all* or a specific remote), per-remote `↑` / `↓` badges, global Fetch, and Pull.
+- **1-Click GitNook Linking**: configure your GitNook server URL and HTTP token (`gnp_...`) in Settings to create and link repos in one click without ever writing tokens into `.git/config`.
+- **Dock & macOS Menu Bar**: quick Menu Bar icon for AI Commit, Push, or toggling the window.
 
-## Développement & Build
+## Development & Build
 
 ```bash
 npm install
 
-# Mode développement
+# Development mode
 npm run tauri dev
 
-# Build bundle macOS (.app)
+# Build macOS app bundle (.app)
 npm run tauri build -- --bundles app
 ```
 
-## Contribuer & Partager
+## Contributing & Sharing
 
-Les **issues** et **Pull Requests** sont les bienvenues !
+Issues and **Pull Requests** are very welcome!
 
-Tu veux ajouter une fonctionnalité — par exemple un **nouveau provider IA** (par clé API, CLI ou modèle local comme Ollama/LM Studio) ? Fonce ! Je n'utilise évidemment pas tous les providers du monde et je ne peux donc pas tous les tester : si tu veux t'y coller et proposer une PR, c'est avec grand plaisir.
+Want to add a feature—like a **new AI provider** (via API key, CLI, or local runner such as Ollama / LM Studio)? Go for it! Like everyone else, I don't use every provider in the world and can't test them all myself—so if you'd like to jump in and submit a PR, you're more than welcome.
 
-> Piste rapide pour ajouter un provider : [`src-tauri/src/ai.rs`](src-tauri/src/ai.rs) (backend) et [`src/components/SettingsModal.tsx`](src/components/SettingsModal.tsx) (réglages UI).
+> Quick starting point for adding a provider: [`src-tauri/src/ai.rs`](src-tauri/src/ai.rs) (backend) and [`src/components/SettingsModal.tsx`](src/components/SettingsModal.tsx) (UI settings).
 
-Et si le projet te plaît, n'hésite pas à **partager [GitNook](https://github.com/JessicaMalle/gitnook) et GitNook Desktop** autour de toi ou à laisser une ⭐ ! ✨
-
+If you enjoy the project, feel free to **share [GitNook](https://github.com/JessicaMalle/gitnook) and GitNook Desktop** with others or drop a ⭐! ✨
