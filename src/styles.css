@@ -1039,6 +1039,11 @@ dialog::backdrop {
 }
 
 /* ── Push Button States & Inline Feedback ─────────── */
+.btn-primary:disabled,
+.btn-push:disabled:not(.is-success):not(.is-pushing) {
+  box-shadow: none;
+}
+
 .btn-push.is-pushing {
   animation: pulse-btn 1.2s ease-in-out infinite;
 }
@@ -1046,6 +1051,10 @@ dialog::backdrop {
 .btn-push.is-success {
   background: linear-gradient(135deg, #16a34a 0%, #10b981 100%);
   box-shadow: 0 4px 14px -4px rgba(22, 163, 74, 0.45);
+}
+
+.btn-push.is-success:disabled {
+  opacity: 0.92;
 }
 
 @keyframes pulse-btn {

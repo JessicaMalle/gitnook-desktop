@@ -100,12 +100,18 @@ export function Sidebar({
   const changeCount = status?.files.length ?? 0;
   const remotes = status?.remotes ?? [];
 
+  const effectiveSelectValue =
+    pushTarget === "__all__" || remotes.some((r) => r.name === pushTarget)
+      ? pushTarget
+      : "__all__";
   const targetRemotes =
-    pushTarget === "__all__" ? remotes : remotes.filter((r) => r.name === pushTarget);
+    effectiveSelectValue === "__all__"
+      ? remotes
+      : remotes.filter((r) => r.name === effectiveSelectValue);
   const aheadToPush =
     targetRemotes.length > 0
       ? Math.max(...targetRemotes.map((r) => r.ahead))
-      : status?.ahead ?? 0;
+      : 0;
   const behindRemote =
     targetRemotes.find((r) => r.behind > 0) ?? remotes.find((r) => r.behind > 0) ?? null;
 
@@ -170,11 +176,6 @@ export function Sidebar({
       setManualOpen(false);
     }
   };
-
-  const effectiveSelectValue =
-    pushTarget === "__all__" || remotes.some((r) => r.name === pushTarget)
-      ? pushTarget
-      : "__all__";
 
   const pushLabel = pushing
     ? targetRemotes.length > 1
@@ -267,12 +268,16 @@ export function Sidebar({
           <button
             type="button"
             className={`btn-push ${pushing ? "is-pushing" : justPushed ? "is-success" : ""}`}
-            disabled={!status || remotes.length === 0 || committing || pushing}
+            disabled={!status || remotes.length === 0 || aheadToPush === 0 || committing || pushing}
             onClick={onPush}
             title={
-              effectiveSelectValue === "__all__"
-                ? "Pousser vers tous les remotes configurés"
-                : `Pousser vers ${effectiveSelectValue}`
+              remotes.length === 0
+                ? "Aucun remote configuré"
+                : aheadToPush === 0
+                  ? "Aucun commit à pousser"
+                  : effectiveSelectValue === "__all__"
+                    ? "Pousser vers tous les remotes configurés"
+                    : `Pousser vers ${effectiveSelectValue}`
             }
           >
             {pushing ? (
