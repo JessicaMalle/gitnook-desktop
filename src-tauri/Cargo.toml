@@ -1,6 +1,6 @@
 [package]
 name = "gitnook-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "GitNook Desktop — Visual Git client with AI commit, multi-remote & GitNook sync"
 authors = ["GitNook"]
 edition = "2021"

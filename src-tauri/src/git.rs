@@ -88,8 +88,44 @@ pub fn enriched_path() -> String {
     parts.join(":")
 }
 
+pub fn redact_secrets(input: &str) -> String {
+    let mut out = input.to_string();
+
+    // Redact any "Authorization: Basic <token>" header leaked into error text
+    let mut auth_idx = 0;
+    while let Some(rel) = out[auth_idx..].find("Authorization: Basic ") {
+        let start = auth_idx + rel + "Authorization: Basic ".len();
+        let end = out[start..]
+            .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+            .map(|r| start + r)
+            .unwrap_or(out.len());
+        out.replace_range(start..end, "[REDACTED]");
+        auth_idx = start + "[REDACTED]".len();
+    }
+
+    // Redact GitNook HTTP Access Tokens (gnp_...)
+    let mut idx = 0;
+    while let Some(rel) = out[idx..].find("gnp_") {
+        let start = idx + rel;
+        let end = out[start..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map(|r| start + r)
+            .unwrap_or(out.len());
+        if end > start + 4 {
+            out.replace_range(start..end, "gnp_[REDACTED]");
+            idx = start + "gnp_[REDACTED]".len();
+        } else {
+            idx = start + 4;
+        }
+    }
+
+    out
+}
+
 pub fn run_git(repo_path: &str, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
+        .arg("-c")
+        .arg("protocol.ext.allow=never")
         .arg("-C")
         .arg(repo_path)
         .args(args)
@@ -107,13 +143,15 @@ pub fn run_git(repo_path: &str, args: &[&str]) -> Result<String, String> {
         Err(if msg.is_empty() {
             format!("git {:?} a échoué", args)
         } else {
-            msg
+            redact_secrets(&msg)
         })
     }
 }
 
 fn run_git_owned_combined(repo_path: &str, args: &[String]) -> Result<String, String> {
     let output = Command::new("git")
+        .arg("-c")
+        .arg("protocol.ext.allow=never")
         .arg("-C")
         .arg(repo_path)
         .args(args)
@@ -133,12 +171,15 @@ fn run_git_owned_combined(repo_path: &str, args: &[String]) -> Result<String, St
 
     if output.status.success() {
         Ok(combined)
+    } else if combined.is_empty() {
+        let safe_args: Vec<&str> = args
+            .iter()
+            .filter(|a| !a.contains("http.extraHeader") && !a.contains("Authorization:"))
+            .map(String::as_str)
+            .collect();
+        Err(format!("git {:?} a échoué", safe_args))
     } else {
-        Err(if combined.is_empty() {
-            format!("git {:?} a échoué", args)
-        } else {
-            combined
-        })
+        Err(redact_secrets(&combined))
     }
 }
 
@@ -154,19 +195,36 @@ pub fn validate_git_repo(repo_path: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn normalize_base_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_lowercase()
+fn parse_http_origin(url: &str) -> Option<(String, String)> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let (scheme, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        ("https".to_string(), r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        ("http".to_string(), r)
+    } else {
+        return None;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some((scheme, authority.to_string()))
 }
 
-/// Injects an in-memory HTTP Basic Auth header for GitNook remotes so tokens are never stored in .git/config.
+/// Injects an in-memory HTTP Basic Auth header for exact matching GitNook origins so tokens are never stored in .git/config or leaked to lookalike hosts.
 pub fn git_auth_args_for_url(remote_url: &str, server: &GitNookServerConfig) -> Vec<String> {
-    let base = normalize_base_url(&server.url);
     let tok = server.token.trim();
-    if base.is_empty() || tok.is_empty() {
+    if tok.is_empty() {
         return Vec::new();
     }
-    let target = remote_url.trim().to_lowercase();
-    if !target.starts_with(&base) {
+    let Some(server_origin) = parse_http_origin(&server.url) else {
+        return Vec::new();
+    };
+    let Some(remote_origin) = parse_http_origin(remote_url) else {
+        return Vec::new();
+    };
+    if remote_origin != server_origin {
         return Vec::new();
     }
     let user = if server.username.trim().is_empty() {
@@ -242,34 +300,61 @@ pub fn list_remotes_with_status(repo_path: &str, branch: &str) -> Vec<RemoteInfo
         .collect()
 }
 
-pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<(), String> {
-    validate_git_repo(repo_path)?;
-    let clean_name = name.trim();
-    let clean_url = url.trim();
-    if clean_name.is_empty() || clean_name.contains(char::is_whitespace) {
+fn validate_remote_name(name: &str) -> Result<String, String> {
+    let clean = name.trim();
+    if clean.is_empty()
+        || clean.starts_with('-')
+        || clean.contains("..")
+        || clean.contains('/')
+        || clean.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err("Nom de remote invalide".to_string());
     }
-    if clean_url.is_empty() {
-        return Err("URL du remote requise".to_string());
+    Ok(clean.to_string())
+}
+
+fn validate_remote_url(url: &str) -> Result<String, String> {
+    let clean = url.trim();
+    if clean.is_empty()
+        || clean.starts_with('-')
+        || clean.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("URL du remote invalide".to_string());
     }
-    run_git(repo_path, &["remote", "add", clean_name, clean_url])?;
+    let lower = clean.to_ascii_lowercase();
+    if lower.starts_with("ext::") || lower.starts_with("file://") {
+        return Err("Protocole de remote interdit".to_string());
+    }
+    let is_valid_scheme = lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("ssh://");
+    let is_scp = clean.contains('@') && clean.contains(':') && !clean.contains("://");
+    if !is_valid_scheme && !is_scp {
+        return Err("Format d'URL de remote non autorisé (utilisez https://, ssh:// ou git@...)".to_string());
+    }
+    Ok(clean.to_string())
+}
+
+pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<(), String> {
+    validate_git_repo(repo_path)?;
+    let clean_name = validate_remote_name(name)?;
+    let clean_url = validate_remote_url(url)?;
+    run_git(repo_path, &["remote", "add", "--", &clean_name, &clean_url])?;
     Ok(())
 }
 
 pub fn set_remote_url(repo_path: &str, name: &str, url: &str) -> Result<(), String> {
     validate_git_repo(repo_path)?;
-    let clean_name = name.trim();
-    let clean_url = url.trim();
-    if clean_name.is_empty() || clean_url.is_empty() {
-        return Err("Nom et URL requis".to_string());
-    }
-    run_git(repo_path, &["remote", "set-url", clean_name, clean_url])?;
+    let clean_name = validate_remote_name(name)?;
+    let clean_url = validate_remote_url(url)?;
+    run_git(repo_path, &["remote", "set-url", "--", &clean_name, &clean_url])?;
     Ok(())
 }
 
 pub fn remove_remote(repo_path: &str, name: &str) -> Result<(), String> {
     validate_git_repo(repo_path)?;
-    run_git(repo_path, &["remote", "remove", name.trim()])?;
+    let clean_name = validate_remote_name(name)?;
+    run_git(repo_path, &["remote", "remove", "--", &clean_name])?;
     Ok(())
 }
 
@@ -465,7 +550,11 @@ pub fn get_commit_history(repo_path: &str, limit: usize) -> Result<Vec<CommitInf
 
 pub fn get_commit_diff(repo_path: &str, hash: &str) -> Result<String, String> {
     validate_git_repo(repo_path)?;
-    run_git(repo_path, &["show", "--stat=120", "--patch", hash])
+    let trimmed = hash.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Hash commit invalide".to_string());
+    }
+    run_git(repo_path, &["show", "--stat=120", "--patch", trimmed])
 }
 
 pub fn git_push(
@@ -678,6 +767,26 @@ mod tests {
 
         let github = git_auth_args_for_url("https://github.com/example/demo.git", &server);
         assert!(github.is_empty());
+
+        let lookalike = git_auth_args_for_url("https://gitnook.example.com.evil.org/alice/demo.git", &server);
+        assert!(lookalike.is_empty());
+
+        let userinfo = git_auth_args_for_url("https://gitnook.example.com@evil.org/alice/demo.git", &server);
+        assert!(userinfo.is_empty());
+    }
+
+    #[test]
+    fn redacts_secrets_and_validates_remotes() {
+        let leaked = "fatal: header 'Authorization: Basic dXNlcjpnbnBfc2VjcmV0' failed with gnp_secretToken123";
+        let clean = redact_secrets(leaked);
+        assert!(!clean.contains("dXNlcjpnbnBfc2VjcmV0"));
+        assert!(!clean.contains("gnp_secretToken123"));
+        assert!(clean.contains("[REDACTED]"));
+
+        assert!(validate_remote_name("--upload-pack=sh").is_err());
+        assert!(validate_remote_url("ext::sh -c id").is_err());
+        assert!(validate_remote_url("file:///etc/passwd").is_err());
+        assert!(validate_remote_url("https://gitnook.kijewoku.com/jessica/demo.git").is_ok());
     }
 
     #[test]

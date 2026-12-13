@@ -5,6 +5,15 @@ All notable changes to **GitNook Desktop** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-13
+
+### Security
+- Enabled strict Tauri WebView Content Security Policy (`default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`).
+- Enforced `0700` directory and atomic `0600` file permissions on `~/.config/gitnook-desktop/config.json`.
+- Restricted in-memory GitNook `Authorization` header injection to exact origin equality (`scheme://host[:port]` without `@` userinfo) to prevent token leaks to lookalike domains.
+- Redacted `Authorization: Basic ...` headers and `gnp_...` tokens from Git error outputs, validated commit hashes & remote names/URLs, blocked `ext::`/`file://` remotes, and added `--` argument delimiters.
+- Added `SECURITY.md`.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

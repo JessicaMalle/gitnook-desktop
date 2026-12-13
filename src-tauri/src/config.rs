@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -139,6 +140,12 @@ pub fn load_config_from_disk() -> Result<AppConfig, String> {
         return Ok(cfg);
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
+
     let raw = fs::read_to_string(&path)
         .map_err(|e| format!("Lecture config impossible: {e}"))?;
     let cfg: AppConfig = serde_json::from_str(&raw)
@@ -151,10 +158,37 @@ pub fn save_config_to_disk(config: &AppConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Création dossier config impossible: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
     }
     let json = serde_json::to_string_pretty(config)
         .map_err(|e| format!("Sérialisation config impossible: {e}"))?;
-    fs::write(&path, json).map_err(|e| format!("Écriture config impossible: {e}"))
+
+    let tmp_path = path.with_extension("json.tmp");
+    let mut file = {
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(&tmp_path)
+            .map_err(|e| format!("Écriture config impossible: {e}"))?
+    };
+    file.write_all(json.as_bytes())
+        .map_err(|e| format!("Écriture config impossible: {e}"))?;
+    drop(file);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+    }
+    fs::rename(&tmp_path, &path).map_err(|e| format!("Sauvegarde config impossible: {e}"))
 }
 
 pub fn resolve_active_repo_path(config: &AppConfig, repo_path: Option<String>) -> Result<String, String> {
