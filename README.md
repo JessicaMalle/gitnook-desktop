@@ -2,6 +2,12 @@
 
 Client Git visuel pour **macOS** (Dock + barre de menus), inspiré de GitButler avec icônes **Lucide**, commits IA par modèle léger et synchronisation multi-remotes.
 
+## Aperçu
+
+| Mode sombre (Changements & Diff) | Mode clair (Historique & Commits) |
+| :---: | :---: |
+| ![GitNook Desktop Dark](docs/screenshots/desktop-dark.png) | ![GitNook Desktop Light](docs/screenshots/desktop-light.png) |
+
 ## Écosystème GitNook
 
 - **Serveur auto-hébergé** : [JessicaMalle/gitnook](https://github.com/JessicaMalle/gitnook) — *« Not GitHub, just enough. »* (binaire Rust + SQLite + SSH + Docker).
