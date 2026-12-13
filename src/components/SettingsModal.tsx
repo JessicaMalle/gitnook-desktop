@@ -7,11 +7,12 @@ interface SettingsModalProps {
   open: boolean;
   config: AppConfig;
   cli: CliAvailability | null;
+  version: string;
   onClose: () => void;
   onSave: (next: AppConfig) => void;
 }
 
-export function SettingsModal({ open, config, cli, onClose, onSave }: SettingsModalProps) {
+export function SettingsModal({ open, config, cli, version, onClose, onSave }: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<AppConfig>(config);
   const [testingGn, setTestingGn] = useState(false);
@@ -301,6 +302,9 @@ export function SettingsModal({ open, config, cli, onClose, onSave }: SettingsMo
       </div>
 
       <div className="dialog-footer">
+        <span className="version-badge" style={{ marginRight: "auto" }}>
+          GitNook Desktop v{version}
+        </span>
         <button type="button" className="btn-secondary" onClick={onClose}>
           Annuler
         </button>

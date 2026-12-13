@@ -1,10 +1,15 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 const host = process.env.TAURI_DEV_HOST;
+const pkgVersion = JSON.parse(readFileSync("./package.json", "utf8")).version;
 
 export default defineConfig(async () => ({
   plugins: [react()],
+  define: {
+    __APP_VERSION__: JSON.stringify(pkgVersion),
+  },
   clearScreen: false,
   server: {
     port: 1420,

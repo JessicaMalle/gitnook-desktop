@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
@@ -47,6 +48,13 @@ export function App() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [opsByProject, setOpsByProject] = useState<Record<string, ProjectOpState>>({});
+  const [appVersion, setAppVersion] = useState<string>(__APP_VERSION__);
+
+  useEffect(() => {
+    getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => {});
+  }, []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [remotesOpen, setRemotesOpen] = useState(false);
@@ -543,6 +551,7 @@ export function App() {
         activeProjectId={activeProject?.id ?? null}
         opsByProject={opsByProject}
         theme={config?.theme ?? "system"}
+        version={appVersion}
         onSelectProject={(id) => void handleSelectProject(id)}
         onAddProject={() => void handleAddProject()}
         onCycleTheme={() => void handleCycleTheme()}
@@ -605,6 +614,7 @@ export function App() {
           open={settingsOpen}
           config={config}
           cli={cli}
+          version={appVersion}
           onClose={() => setSettingsOpen(false)}
           onSave={(next) => void handleSaveSettings(next)}
         />

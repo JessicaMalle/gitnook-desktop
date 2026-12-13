@@ -6,6 +6,7 @@ interface ProjectRailProps {
   activeProjectId: string | null;
   opsByProject: Record<string, ProjectOpState>;
   theme: "system" | "light" | "dark";
+  version: string;
   onSelectProject: (id: string) => void;
   onAddProject: () => void;
   onCycleTheme: () => void;
@@ -17,6 +18,7 @@ export function ProjectRail({
   activeProjectId,
   opsByProject,
   theme,
+  version,
   onSelectProject,
   onAddProject,
   onCycleTheme,
@@ -112,6 +114,9 @@ export function ProjectRail({
         >
           <Settings size={17} />
         </button>
+        <span className="rail-version" title={`GitNook Desktop v${version}`}>
+          v{version}
+        </span>
       </div>
     </aside>
   );
