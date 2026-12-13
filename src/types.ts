@@ -116,3 +116,19 @@ export interface CliAvailability {
   anthropic_lightest_model: string;
   openai_lightest_model: string;
 }
+
+export interface PushFeedback {
+  status: "success" | "partial" | "error";
+  branch: string;
+  outcomes: RemotePushOutcome[];
+  timestamp: number;
+}
+
+export interface ProjectOpState {
+  committing: boolean;
+  pushing: boolean;
+  pulling: boolean;
+  fetching: boolean;
+  badge?: "done" | "error";
+  lastPush?: PushFeedback;
+}

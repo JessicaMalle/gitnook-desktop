@@ -137,11 +137,13 @@ async fn plan_ai_commits(repo_path: Option<String>) -> Result<AiPlanResponse, St
 }
 
 #[tauri::command]
-fn execute_commit_plan(
+async fn execute_commit_plan(
     repo_path: String,
     commits: Vec<PlannedCommit>,
 ) -> Result<Vec<ExecutedCommit>, String> {
-    git::execute_commit_plan(&repo_path, &commits)
+    tokio::task::spawn_blocking(move || git::execute_commit_plan(&repo_path, &commits))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
@@ -149,7 +151,11 @@ async fn ai_commit_now(repo_path: Option<String>) -> Result<AiCommitResult, Stri
     let cfg = load_config_from_disk()?;
     let target = resolve_active_repo_path(&cfg, repo_path)?;
     let plan = ai::plan_ai_commits(&target, &cfg).await?;
-    let executed = git::execute_commit_plan(&target, &plan.commits)?;
+    let commits_to_run = plan.commits.clone();
+    let executed =
+        tokio::task::spawn_blocking(move || git::execute_commit_plan(&target, &commits_to_run))
+            .await
+            .map_err(|e| format!("Tâche interrompue: {e}"))??;
     Ok(AiCommitResult {
         model_used: plan.model_used,
         commits: executed,
@@ -172,13 +178,18 @@ fn remove_remote(repo_path: String, name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn git_fetch_all(repo_path: String) -> Result<String, String> {
+async fn git_fetch_all(repo_path: String) -> Result<String, String> {
     let cfg = load_config_from_disk()?;
-    git::git_fetch_all(&repo_path, &cfg.gitnook)
+    tokio::task::spawn_blocking(move || git::git_fetch_all(&repo_path, &cfg.gitnook))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
-fn git_push(repo_path: Option<String>, target: Option<String>) -> Result<MultiPushResult, String> {
+async fn git_push(
+    repo_path: Option<String>,
+    target: Option<String>,
+) -> Result<MultiPushResult, String> {
     let cfg = load_config_from_disk()?;
     let path = resolve_active_repo_path(&cfg, repo_path)?;
     let chosen_target = target.unwrap_or_else(|| {
@@ -188,14 +199,18 @@ fn git_push(repo_path: Option<String>, target: Option<String>) -> Result<MultiPu
             .map(|p| p.push_target.clone())
             .unwrap_or_else(|| "__all__".to_string())
     });
-    git::git_push(&path, &chosen_target, &cfg.gitnook)
+    tokio::task::spawn_blocking(move || git::git_push(&path, &chosen_target, &cfg.gitnook))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
-fn git_pull(repo_path: Option<String>, remote: Option<String>) -> Result<String, String> {
+async fn git_pull(repo_path: Option<String>, remote: Option<String>) -> Result<String, String> {
     let cfg = load_config_from_disk()?;
     let path = resolve_active_repo_path(&cfg, repo_path)?;
-    git::git_pull(&path, remote.as_deref(), &cfg.gitnook)
+    tokio::task::spawn_blocking(move || git::git_pull(&path, remote.as_deref(), &cfg.gitnook))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]

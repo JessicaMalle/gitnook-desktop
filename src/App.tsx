@@ -15,6 +15,8 @@ import type {
   CliAvailability,
   CommitInfo,
   PlannedCommit,
+  ProjectOpState,
+  PushFeedback,
   RepoStatus,
 } from "./types";
 
@@ -23,6 +25,13 @@ interface ToastState {
   title: string;
   detail?: string;
 }
+
+const DEFAULT_OP: ProjectOpState = {
+  committing: false,
+  pushing: false,
+  pulling: false,
+  fetching: false,
+};
 
 export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -37,14 +46,14 @@ export function App() {
   const [diffLoading, setDiffLoading] = useState(false);
 
   const [refreshing, setRefreshing] = useState(false);
-  const [committing, setCommitting] = useState(false);
-  const [pushing, setPushing] = useState(false);
-  const [pulling, setPulling] = useState(false);
-  const [fetching, setFetching] = useState(false);
+  const [opsByProject, setOpsByProject] = useState<Record<string, ProjectOpState>>({});
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [remotesOpen, setRemotesOpen] = useState(false);
   const [previewPlan, setPreviewPlan] = useState<{
+    projectId: string;
+    projectName: string;
+    repoPath: string;
     modelUsed: string;
     commits: PlannedCommit[];
   } | null>(null);
@@ -58,6 +67,26 @@ export function App() {
       null
     );
   }, [config]);
+
+  const activeProjectIdRef = useRef<string | null>(null);
+  const activeProjectPathRef = useRef<string | null>(null);
+  activeProjectIdRef.current = activeProject?.id ?? null;
+  activeProjectPathRef.current = activeProject?.path ?? null;
+
+  const opsRef = useRef(opsByProject);
+  opsRef.current = opsByProject;
+
+  const patchProjectOp = useCallback((projectId: string, patch: Partial<ProjectOpState>) => {
+    setOpsByProject((prev) => {
+      const current = prev[projectId] ?? DEFAULT_OP;
+      return {
+        ...prev,
+        [projectId]: { ...current, ...patch },
+      };
+    });
+  }, []);
+
+  const activeOp = activeProject ? opsByProject[activeProject.id] ?? DEFAULT_OP : DEFAULT_OP;
 
   const activeModelLabel = useMemo(() => {
     if (!config) return "…";
@@ -93,12 +122,14 @@ export function App() {
 
   const refreshRepo = useCallback(
     async (repoPath: string) => {
+      if (activeProjectPathRef.current !== repoPath) return;
       setRefreshing(true);
       try {
         const [nextStatus, nextHistory] = await Promise.all([
           api.getRepoStatus(repoPath),
           api.getCommitHistory(repoPath, 50),
         ]);
+        if (activeProjectPathRef.current !== repoPath) return;
         setStatus(nextStatus);
         setHistory(nextHistory);
         setSelectedFile((prev) => {
@@ -106,9 +137,13 @@ export function App() {
           return nextStatus.files.find((f) => f.path === prev.path) ?? nextStatus.files[0] ?? null;
         });
       } catch (err) {
-        showToast({ kind: "error", title: "Erreur Git", detail: String(err) });
+        if (activeProjectPathRef.current === repoPath) {
+          showToast({ kind: "error", title: "Erreur Git", detail: String(err) });
+        }
       } finally {
-        setRefreshing(false);
+        if (activeProjectPathRef.current === repoPath) {
+          setRefreshing(false);
+        }
       }
     },
     [showToast],
@@ -139,25 +174,43 @@ export function App() {
     }
     setSelectedCommit(null);
     setSelectedFile(null);
+    setDiffText("");
     void refreshRepo(activeProject.path);
   }, [activeProject?.path, refreshRepo]);
 
   useEffect(() => {
     if (!activeProject) return;
+    const repoPath = activeProject.path;
     if (tab === "changes" && selectedFile) {
       setDiffLoading(true);
       api
-        .getFileDiff(activeProject.path, selectedFile.path, selectedFile.status)
-        .then(setDiffText)
-        .catch((err) => setDiffText(`Erreur chargement diff : ${String(err)}`))
-        .finally(() => setDiffLoading(false));
+        .getFileDiff(repoPath, selectedFile.path, selectedFile.status)
+        .then((text) => {
+          if (activeProjectPathRef.current === repoPath) setDiffText(text);
+        })
+        .catch((err) => {
+          if (activeProjectPathRef.current === repoPath) {
+            setDiffText(`Erreur chargement diff : ${String(err)}`);
+          }
+        })
+        .finally(() => {
+          if (activeProjectPathRef.current === repoPath) setDiffLoading(false);
+        });
     } else if (tab === "history" && selectedCommit) {
       setDiffLoading(true);
       api
-        .getCommitDiff(activeProject.path, selectedCommit.hash)
-        .then(setDiffText)
-        .catch((err) => setDiffText(`Erreur chargement commit : ${String(err)}`))
-        .finally(() => setDiffLoading(false));
+        .getCommitDiff(repoPath, selectedCommit.hash)
+        .then((text) => {
+          if (activeProjectPathRef.current === repoPath) setDiffText(text);
+        })
+        .catch((err) => {
+          if (activeProjectPathRef.current === repoPath) {
+            setDiffText(`Erreur chargement commit : ${String(err)}`);
+          }
+        })
+        .finally(() => {
+          if (activeProjectPathRef.current === repoPath) setDiffLoading(false);
+        });
     } else {
       setDiffText("");
     }
@@ -165,11 +218,12 @@ export function App() {
 
   useEffect(() => {
     if (!activeProject) return;
-    const onFocus = () => void refreshRepo(activeProject.path);
+    const repoPath = activeProject.path;
+    const onFocus = () => void refreshRepo(repoPath);
     window.addEventListener("focus", onFocus);
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void refreshRepo(activeProject.path);
+        void refreshRepo(repoPath);
       }
     }, 8000);
     return () => {
@@ -179,122 +233,228 @@ export function App() {
   }, [activeProject, refreshRepo]);
 
   const handleAiCommit = useCallback(async () => {
-    if (!activeProject || !config || committing) return;
-    setCommitting(true);
+    if (!activeProject || !config) return;
+    const target = activeProject;
+    if (opsRef.current[target.id]?.committing) return;
+
+    patchProjectOp(target.id, { committing: true, badge: undefined });
     try {
       if (config.preview_before_commit) {
-        const plan = await api.planAiCommits(activeProject.path);
-        setPreviewPlan({ modelUsed: plan.model_used, commits: plan.commits });
+        const plan = await api.planAiCommits(target.path);
+        setPreviewPlan({
+          projectId: target.id,
+          projectName: target.name,
+          repoPath: target.path,
+          modelUsed: plan.model_used,
+          commits: plan.commits,
+        });
+        patchProjectOp(target.id, { committing: false });
       } else {
-        const res = await api.aiCommitNow(activeProject.path);
+        const res = await api.aiCommitNow(target.path);
         const summary = res.commits.map((c) => `${c.hash} ${c.message}`).join(" • ");
+        const isBackground = activeProjectIdRef.current !== target.id;
+        patchProjectOp(target.id, {
+          committing: false,
+          badge: isBackground ? "done" : undefined,
+        });
         showToast({
           kind: "success",
-          title: `${res.commits.length} commit${res.commits.length > 1 ? "s" : ""} créé${res.commits.length > 1 ? "s" : ""} (${res.model_used})`,
+          title: `[${target.name}] ${res.commits.length} commit${res.commits.length > 1 ? "s" : ""} créé${res.commits.length > 1 ? "s" : ""} (${res.model_used})`,
           detail: summary,
         });
-        await refreshRepo(activeProject.path);
+        if (!isBackground) await refreshRepo(target.path);
       }
     } catch (err) {
-      showToast({ kind: "error", title: "Échec Commit IA", detail: String(err) });
-    } finally {
-      setCommitting(false);
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        committing: false,
+        badge: isBackground ? "error" : undefined,
+      });
+      showToast({
+        kind: "error",
+        title: `[${target.name}] Échec Commit IA`,
+        detail: String(err),
+      });
     }
-  }, [activeProject, config, committing, refreshRepo, showToast]);
+  }, [activeProject, config, patchProjectOp, refreshRepo, showToast]);
 
   const handleConfirmPreview = async (commits: PlannedCommit[]) => {
-    if (!activeProject) return;
+    if (!previewPlan) return;
+    const target = previewPlan;
     setPreviewPlan(null);
-    setCommitting(true);
+    patchProjectOp(target.projectId, { committing: true, badge: undefined });
     try {
-      const executed = await api.executeCommitPlan(activeProject.path, commits);
+      const executed = await api.executeCommitPlan(target.repoPath, commits);
+      const isBackground = activeProjectIdRef.current !== target.projectId;
+      patchProjectOp(target.projectId, {
+        committing: false,
+        badge: isBackground ? "done" : undefined,
+      });
       showToast({
         kind: "success",
-        title: `${executed.length} commit${executed.length > 1 ? "s" : ""} créé${executed.length > 1 ? "s" : ""}`,
+        title: `[${target.projectName}] ${executed.length} commit${executed.length > 1 ? "s" : ""} créé${executed.length > 1 ? "s" : ""}`,
         detail: executed.map((c) => `${c.hash} ${c.message}`).join(" • "),
       });
-      await refreshRepo(activeProject.path);
+      if (!isBackground) await refreshRepo(target.repoPath);
     } catch (err) {
-      showToast({ kind: "error", title: "Échec création commits", detail: String(err) });
-    } finally {
-      setCommitting(false);
+      const isBackground = activeProjectIdRef.current !== target.projectId;
+      patchProjectOp(target.projectId, {
+        committing: false,
+        badge: isBackground ? "error" : undefined,
+      });
+      showToast({
+        kind: "error",
+        title: `[${target.projectName}] Échec création commits`,
+        detail: String(err),
+      });
     }
   };
 
   const handleManualCommit = async (message: string, files: string[]): Promise<boolean> => {
-    if (!activeProject || committing) return false;
-    setCommitting(true);
+    if (!activeProject) return false;
+    const target = activeProject;
+    if (opsRef.current[target.id]?.committing) return false;
+
+    patchProjectOp(target.id, { committing: true, badge: undefined });
     try {
-      const executed = await api.executeCommitPlan(activeProject.path, [{ message, files }]);
+      const executed = await api.executeCommitPlan(target.path, [{ message, files }]);
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        committing: false,
+        badge: isBackground ? "done" : undefined,
+      });
       showToast({
         kind: "success",
-        title: "Commit manuel créé",
+        title: `[${target.name}] Commit manuel créé`,
         detail: executed.map((c) => `${c.hash} ${c.message}`).join(" • "),
       });
-      await refreshRepo(activeProject.path);
+      if (!isBackground) await refreshRepo(target.path);
       return true;
     } catch (err) {
-      showToast({ kind: "error", title: "Échec commit manuel", detail: String(err) });
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        committing: false,
+        badge: isBackground ? "error" : undefined,
+      });
+      showToast({
+        kind: "error",
+        title: `[${target.name}] Échec commit manuel`,
+        detail: String(err),
+      });
       return false;
-    } finally {
-      setCommitting(false);
     }
   };
 
   const handlePush = useCallback(async () => {
-    if (!activeProject || pushing) return;
-    setPushing(true);
+    if (!activeProject) return;
+    const target = activeProject;
+    if (opsRef.current[target.id]?.pushing) return;
+
+    patchProjectOp(target.id, { pushing: true, badge: undefined });
     try {
-      const target = activeProject.push_target || "__all__";
-      const res = await api.gitPush(activeProject.path, target);
+      const pushTarget = target.push_target || "__all__";
+      const res = await api.gitPush(target.path, pushTarget);
       const anyFail = res.results.some((r) => !r.ok);
       const allFail = res.results.every((r) => !r.ok);
+      const feedback: PushFeedback = {
+        status: allFail ? "error" : anyFail ? "partial" : "success",
+        branch: res.branch,
+        outcomes: res.results,
+        timestamp: Date.now(),
+      };
       const detail = res.results
         .map((r) => `${r.remote} ${r.ok ? "✓" : "✗"} (${r.summary})`)
         .join(" • ");
 
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        pushing: false,
+        lastPush: feedback,
+        badge: isBackground ? (allFail ? "error" : "done") : undefined,
+      });
+
       showToast({
         kind: allFail ? "error" : "success",
         title: allFail
-          ? `Échec Push sur ${res.branch}`
+          ? `[${target.name}] Échec Push sur ${res.branch}`
           : anyFail
-            ? `Push partiel sur ${res.branch}`
-            : `Push réussi sur ${res.branch}`,
+            ? `[${target.name}] Push partiel sur ${res.branch}`
+            : `[${target.name}] Push réussi sur ${res.branch}`,
         detail,
       });
-      await refreshRepo(activeProject.path);
+      if (!isBackground) await refreshRepo(target.path);
     } catch (err) {
-      showToast({ kind: "error", title: "Échec Push", detail: String(err) });
-    } finally {
-      setPushing(false);
+      const isBackground = activeProjectIdRef.current !== target.id;
+      const errFeedback: PushFeedback = {
+        status: "error",
+        branch: status?.branch ?? "main",
+        outcomes: [{ remote: target.push_target || "remote", ok: false, summary: String(err) }],
+        timestamp: Date.now(),
+      };
+      patchProjectOp(target.id, {
+        pushing: false,
+        lastPush: errFeedback,
+        badge: isBackground ? "error" : undefined,
+      });
+      showToast({
+        kind: "error",
+        title: `[${target.name}] Échec Push`,
+        detail: String(err),
+      });
     }
-  }, [activeProject, pushing, refreshRepo, showToast]);
+  }, [activeProject, patchProjectOp, refreshRepo, showToast, status?.branch]);
 
   const handlePull = async (remote?: string) => {
-    if (!activeProject || pulling) return;
-    setPulling(true);
+    if (!activeProject) return;
+    const target = activeProject;
+    if (opsRef.current[target.id]?.pulling) return;
+
+    patchProjectOp(target.id, { pulling: true, badge: undefined });
     try {
-      const res = await api.gitPull(activeProject.path, remote);
-      showToast({ kind: "success", title: "Pull terminé", detail: res });
-      await refreshRepo(activeProject.path);
+      const res = await api.gitPull(target.path, remote);
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        pulling: false,
+        badge: isBackground ? "done" : undefined,
+      });
+      showToast({ kind: "success", title: `[${target.name}] Pull terminé`, detail: res });
+      if (!isBackground) await refreshRepo(target.path);
     } catch (err) {
-      showToast({ kind: "error", title: "Échec Pull", detail: String(err) });
-    } finally {
-      setPulling(false);
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        pulling: false,
+        badge: isBackground ? "error" : undefined,
+      });
+      showToast({ kind: "error", title: `[${target.name}] Échec Pull`, detail: String(err) });
     }
   };
 
   const handleFetchAll = async () => {
-    if (!activeProject || fetching) return;
-    setFetching(true);
+    if (!activeProject) return;
+    const target = activeProject;
+    if (opsRef.current[target.id]?.fetching) return;
+
+    patchProjectOp(target.id, { fetching: true, badge: undefined });
     try {
-      const msg = await api.gitFetchAll(activeProject.path);
-      showToast({ kind: "success", title: "Fetch terminé", detail: msg });
-      await refreshRepo(activeProject.path);
+      const msg = await api.gitFetchAll(target.path);
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        fetching: false,
+        badge: isBackground ? "done" : undefined,
+      });
+      showToast({ kind: "success", title: `[${target.name}] Fetch terminé`, detail: msg });
+      if (!isBackground) await refreshRepo(target.path);
     } catch (err) {
-      showToast({ kind: "error", title: "Fetch partiel / erreur", detail: String(err) });
-    } finally {
-      setFetching(false);
+      const isBackground = activeProjectIdRef.current !== target.id;
+      patchProjectOp(target.id, {
+        fetching: false,
+        badge: isBackground ? "error" : undefined,
+      });
+      showToast({
+        kind: "error",
+        title: `[${target.name}] Fetch partiel / erreur`,
+        detail: String(err),
+      });
     }
   };
 
@@ -332,6 +492,7 @@ export function App() {
 
   const handleSelectProject = async (id: string) => {
     if (!config) return;
+    patchProjectOp(id, { badge: undefined });
     const nextCfg = { ...config, active_project_id: id };
     setConfig(nextCfg);
     await api.saveConfig(nextCfg);
@@ -380,6 +541,7 @@ export function App() {
       <ProjectRail
         projects={config?.projects ?? []}
         activeProjectId={activeProject?.id ?? null}
+        opsByProject={opsByProject}
         theme={config?.theme ?? "system"}
         onSelectProject={(id) => void handleSelectProject(id)}
         onAddProject={() => void handleAddProject()}
@@ -395,11 +557,15 @@ export function App() {
         selectedCommit={selectedCommit}
         activeModelLabel={activeModelLabel}
         pushTarget={activeProject?.push_target ?? "__all__"}
-        committing={committing}
-        pushing={pushing}
-        pulling={pulling}
-        fetching={fetching}
+        committing={activeOp.committing}
+        pushing={activeOp.pushing}
+        pulling={activeOp.pulling}
+        fetching={activeOp.fetching}
         refreshing={refreshing}
+        lastPush={activeOp.lastPush}
+        onDismissPushFeedback={() =>
+          activeProject && patchProjectOp(activeProject.id, { lastPush: undefined })
+        }
         onTabChange={(next) => {
           setTab(next);
           if (next === "history" && !selectedCommit && history[0]) {

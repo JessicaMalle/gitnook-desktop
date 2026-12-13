@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import {
+  AlertCircle,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Check,
   CheckCircle2,
   CloudDownload,
   CloudUpload,
@@ -19,8 +21,9 @@ import {
   RefreshCw,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
-import type { ChangedFile, CommitInfo, RepoStatus } from "../types";
+import type { ChangedFile, CommitInfo, PushFeedback, RepoStatus } from "../types";
 
 export type SidebarTab = "changes" | "history";
 
@@ -37,6 +40,8 @@ interface SidebarProps {
   pulling: boolean;
   fetching: boolean;
   refreshing: boolean;
+  lastPush?: PushFeedback;
+  onDismissPushFeedback: () => void;
   onTabChange: (tab: SidebarTab) => void;
   onSelectFile: (file: ChangedFile) => void;
   onSelectCommit: (commit: CommitInfo) => void;
@@ -77,6 +82,8 @@ export function Sidebar({
   pulling,
   fetching,
   refreshing,
+  lastPush,
+  onDismissPushFeedback,
   onTabChange,
   onSelectFile,
   onSelectCommit,
@@ -93,7 +100,6 @@ export function Sidebar({
   const changeCount = status?.files.length ?? 0;
   const remotes = status?.remotes ?? [];
 
-  // Compute pending ahead/behind relative to chosen push target
   const targetRemotes =
     pushTarget === "__all__" ? remotes : remotes.filter((r) => r.name === pushTarget);
   const aheadToPush =
@@ -107,6 +113,22 @@ export function Sidebar({
   const [manualMsg, setManualMsg] = useState("");
   const [manualDesc, setManualDesc] = useState("");
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
+  const [justPushed, setJustPushed] = useState(false);
+
+  useEffect(() => {
+    if (!lastPush || lastPush.status !== "success") {
+      setJustPushed(false);
+      return;
+    }
+    const age = Date.now() - lastPush.timestamp;
+    if (age >= 3000) {
+      setJustPushed(false);
+      return;
+    }
+    setJustPushed(true);
+    const t = window.setTimeout(() => setJustPushed(false), 3000 - age);
+    return () => window.clearTimeout(t);
+  }, [lastPush?.timestamp, lastPush?.status]);
 
   useEffect(() => {
     if (!status) {
@@ -153,6 +175,14 @@ export function Sidebar({
     pushTarget === "__all__" || remotes.some((r) => r.name === pushTarget)
       ? pushTarget
       : "__all__";
+
+  const pushLabel = pushing
+    ? targetRemotes.length > 1
+      ? `Push (${targetRemotes.length})…`
+      : "Push…"
+    : justPushed
+      ? "Poussé"
+      : "Push";
 
   return (
     <aside className="sidebar" aria-label="Dépôt et actions">
@@ -230,17 +260,13 @@ export function Sidebar({
             onClick={onAiCommit}
             title="L'IA analyse le diff, découpe si besoin et crée les commits"
           >
-            {committing ? (
-              <Loader2 size={15} className="spin" />
-            ) : (
-              <Sparkles size={15} />
-            )}
+            {committing ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />}
             {committing ? "Analyse…" : "Commit IA"}
           </button>
 
           <button
             type="button"
-            className="btn-push"
+            className={`btn-push ${pushing ? "is-pushing" : justPushed ? "is-success" : ""}`}
             disabled={!status || remotes.length === 0 || committing || pushing}
             onClick={onPush}
             title={
@@ -251,11 +277,15 @@ export function Sidebar({
           >
             {pushing ? (
               <Loader2 size={15} className="spin" />
+            ) : justPushed ? (
+              <Check size={15} strokeWidth={2.8} />
             ) : (
               <ArrowUpFromLine size={15} />
             )}
-            <span>{pushing ? "Push…" : "Push"}</span>
-            {aheadToPush > 0 && <span className="badge-count">{aheadToPush}</span>}
+            <span>{pushLabel}</span>
+            {!pushing && !justPushed && aheadToPush > 0 && (
+              <span className="badge-count">{aheadToPush}</span>
+            )}
           </button>
         </div>
 
@@ -285,6 +315,53 @@ export function Sidebar({
             >
               <Globe size={14} />
               Remotes
+            </button>
+          </div>
+        )}
+
+        {lastPush && (
+          <div className={`push-feedback ${lastPush.status}`} role="status">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="push-feedback-title">
+                {lastPush.status === "success" ? (
+                  <CheckCircle2 size={13} style={{ color: "var(--success)" }} />
+                ) : (
+                  <AlertCircle
+                    size={13}
+                    style={{
+                      color: lastPush.status === "error" ? "var(--danger)" : "var(--warn)",
+                    }}
+                  />
+                )}
+                <span>
+                  {lastPush.status === "success"
+                    ? `Push réussi (${lastPush.branch})`
+                    : lastPush.status === "partial"
+                      ? `Push partiel (${lastPush.branch})`
+                      : `Échec Push (${lastPush.branch})`}
+                </span>
+              </div>
+              <div className="push-feedback-list">
+                {lastPush.outcomes.map((o) => (
+                  <div key={o.remote} className="push-outcome-row">
+                    <span className={o.ok ? "ok-tag" : "err-tag"}>
+                      {o.remote} {o.ok ? "✓" : "✗"}
+                    </span>
+                    <span className="push-outcome-msg" title={o.summary}>
+                      {o.summary}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="icon-btn-sm"
+              style={{ width: 22, height: 22 }}
+              aria-label="Masquer le bilan du push"
+              onClick={onDismissPushFeedback}
+            >
+              <X size={12} />
             </button>
           </div>
         )}
@@ -411,10 +488,7 @@ export function Sidebar({
               const { name, dir } = splitFilePath(file.path);
               const isSelected = selectedFile?.path === file.path;
               return (
-                <div
-                  key={file.path}
-                  className={`file-row ${isSelected ? "selected" : ""}`}
-                >
+                <div key={file.path} className={`file-row ${isSelected ? "selected" : ""}`}>
                   {manualOpen && (
                     <input
                       type="checkbox"
