@@ -349,9 +349,12 @@ pub fn get_repo_status(repo_path: &str) -> Result<RepoStatus, String> {
         let staged = x != ' ' && x != '?';
         let (additions, deletions) = if status == "??" {
             let full = Path::new(repo_path).join(&path);
-            let lines = fs::read_to_string(full)
-                .map(|s| s.lines().count())
-                .unwrap_or(0);
+            let lines = match fs::metadata(&full) {
+                Ok(meta) if meta.len() <= 256 * 1024 => fs::read_to_string(full)
+                    .map(|s| s.lines().count())
+                    .unwrap_or(0),
+                _ => 0,
+            };
             (lines, 0)
         } else {
             stats_map.get(&path).copied().unwrap_or((0, 0))

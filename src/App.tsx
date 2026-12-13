@@ -115,18 +115,17 @@ export function App() {
   );
 
   useEffect(() => {
-    (async () => {
-      try {
-        const [cfg, avail] = await Promise.all([
-          api.loadConfig(),
-          api.checkCliAvailability(),
-        ]);
-        setConfig(cfg);
-        setCli(avail);
-      } catch (err) {
+    api
+      .loadConfig()
+      .then(setConfig)
+      .catch((err) => {
         showToast({ kind: "error", title: "Erreur initialisation", detail: String(err) });
-      }
-    })();
+      });
+
+    api
+      .checkCliAvailability()
+      .then(setCli)
+      .catch(() => {});
   }, [showToast]);
 
   useEffect(() => {

@@ -95,23 +95,38 @@ fn set_project_push_target(id: String, target: String) -> Result<AppConfig, Stri
 }
 
 #[tauri::command]
-fn get_repo_status(repo_path: String) -> Result<RepoStatus, String> {
-    git::get_repo_status(&repo_path)
+async fn get_repo_status(repo_path: String) -> Result<RepoStatus, String> {
+    tokio::task::spawn_blocking(move || git::get_repo_status(&repo_path))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
-fn get_file_diff(repo_path: String, file_path: String, status: String) -> Result<String, String> {
-    git::get_file_diff(&repo_path, &file_path, &status)
+async fn get_file_diff(
+    repo_path: String,
+    file_path: String,
+    status: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git::get_file_diff(&repo_path, &file_path, &status))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
-fn get_commit_history(repo_path: String, limit: Option<usize>) -> Result<Vec<CommitInfo>, String> {
-    git::get_commit_history(&repo_path, limit.unwrap_or(40))
+async fn get_commit_history(
+    repo_path: String,
+    limit: Option<usize>,
+) -> Result<Vec<CommitInfo>, String> {
+    tokio::task::spawn_blocking(move || git::get_commit_history(&repo_path, limit.unwrap_or(40)))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
-fn get_commit_diff(repo_path: String, hash: String) -> Result<String, String> {
-    git::get_commit_diff(&repo_path, &hash)
+async fn get_commit_diff(repo_path: String, hash: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git::get_commit_diff(&repo_path, &hash))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
