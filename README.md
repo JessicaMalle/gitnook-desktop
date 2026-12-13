@@ -12,10 +12,11 @@ A visual Git client for **macOS** (Dock + Menu Bar), inspired by GitButler with 
 
 ![GitNook Desktop Light](https://raw.githubusercontent.com/JessicaMalle/gitnook-desktop/main/docs/screenshots/desktop-light.png)
 
-## GitNook Ecosystem
+## The Nook Family
 
-- **Self-hosted Server**: [JessicaMalle/gitnook](https://github.com/JessicaMalle/gitnook) — *"Not GitHub, just enough."* (single Rust binary + SQLite + embedded SSH + Docker).
-- **Desktop Client**: this repository — inspect diffs, browse commit history, generate lightweight AI commits, and push to GitHub + your own GitNook server in one click.
+- **[GitNook](https://github.com/JessicaMalle/gitnook)** — *"Not GitHub, just enough."* (single Rust binary + SQLite + embedded SSH + Docker).
+- **[GitNook Desktop](https://github.com/JessicaMalle/gitnook-desktop)** *(this repository)* — inspect diffs, browse commit history, generate lightweight AI commits, and push to GitHub + your own GitNook server in one click.
+- **[NoteNook](https://github.com/JessicaMalle/notenook)** — Local-first Markdown notes (**Grimoires**), mental dump sanctuary, WYSIWYG editor, and todo lists, synced seamlessly with GitNook or GitHub.
 
 ## Features
 
@@ -45,4 +46,4 @@ Want to add a feature—like a **new AI provider** (via API key, CLI, or local r
 
 > Quick starting point for adding a provider: [`src-tauri/src/ai.rs`](src-tauri/src/ai.rs) (backend) and [`src/components/SettingsModal.tsx`](src/components/SettingsModal.tsx) (UI settings).
 
-If you enjoy the project, feel free to **share [GitNook](https://github.com/JessicaMalle/gitnook) and GitNook Desktop** with others or drop a ⭐! ✨
+If you enjoy the project, feel free to **share [GitNook](https://github.com/JessicaMalle/gitnook), GitNook Desktop, and [NoteNook](https://github.com/JessicaMalle/notenook)** with others or drop a ⭐! ✨
