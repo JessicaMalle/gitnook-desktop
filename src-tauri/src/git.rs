@@ -1,0 +1,693 @@
+use crate::config::GitNookServerConfig;
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: String,
+    pub staged: bool,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommitInfo {
+    pub hash: String,
+    pub short_hash: String,
+    pub message: String,
+    pub author: String,
+    pub date_relative: String,
+    pub is_pushed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteInfo {
+    pub name: String,
+    pub url: String,
+    pub ahead: usize,
+    pub behind: usize,
+    pub has_tracking: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepoStatus {
+    pub repo_path: String,
+    pub repo_name: String,
+    pub branch: String,
+    pub ahead: usize,
+    pub behind: usize,
+    pub has_upstream: bool,
+    pub files: Vec<ChangedFile>,
+    pub remotes: Vec<RemoteInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlannedCommit {
+    pub message: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutedCommit {
+    pub hash: String,
+    pub message: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemotePushOutcome {
+    pub remote: String,
+    pub ok: bool,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiPushResult {
+    pub branch: String,
+    pub results: Vec<RemotePushOutcome>,
+}
+
+pub fn enriched_path() -> String {
+    let base = std::env::var("PATH").unwrap_or_default();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut parts = vec![
+        format!("{home}/.local/bin"),
+        "/opt/homebrew/bin".to_string(),
+        "/usr/local/bin".to_string(),
+        "/usr/bin".to_string(),
+        "/bin".to_string(),
+    ];
+    if !base.is_empty() {
+        parts.push(base);
+    }
+    parts.join(":")
+}
+
+pub fn run_git(repo_path: &str, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(args)
+        .env("PATH", enriched_path())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("Échec lancement git: {e}"))?;
+
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        Err(if msg.is_empty() {
+            format!("git {:?} a échoué", args)
+        } else {
+            msg
+        })
+    }
+}
+
+fn run_git_owned_combined(repo_path: &str, args: &[String]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(args)
+        .env("PATH", enriched_path())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("Échec lancement git: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let combined = match (stdout.is_empty(), stderr.is_empty()) {
+        (false, false) => format!("{stdout}\n{stderr}"),
+        (false, true) => stdout,
+        (true, false) => stderr,
+        (true, true) => String::new(),
+    };
+
+    if output.status.success() {
+        Ok(combined)
+    } else {
+        Err(if combined.is_empty() {
+            format!("git {:?} a échoué", args)
+        } else {
+            combined
+        })
+    }
+}
+
+pub fn validate_git_repo(repo_path: &str) -> Result<(), String> {
+    let p = Path::new(repo_path);
+    if !p.exists() || !p.is_dir() {
+        return Err(format!("Dossier introuvable: {repo_path}"));
+    }
+    let out = run_git(repo_path, &["rev-parse", "--is-inside-work-tree"])?;
+    if out.trim() != "true" {
+        return Err(format!("Ce dossier n'est pas un dépôt Git: {repo_path}"));
+    }
+    Ok(())
+}
+
+pub fn normalize_base_url(url: &str) -> String {
+    url.trim().trim_end_matches('/').to_lowercase()
+}
+
+/// Injects an in-memory HTTP Basic Auth header for GitNook remotes so tokens are never stored in .git/config.
+pub fn git_auth_args_for_url(remote_url: &str, server: &GitNookServerConfig) -> Vec<String> {
+    let base = normalize_base_url(&server.url);
+    let tok = server.token.trim();
+    if base.is_empty() || tok.is_empty() {
+        return Vec::new();
+    }
+    let target = remote_url.trim().to_lowercase();
+    if !target.starts_with(&base) {
+        return Vec::new();
+    }
+    let user = if server.username.trim().is_empty() {
+        "gitnook"
+    } else {
+        server.username.trim()
+    };
+    let cred = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{tok}"));
+    vec![
+        "-c".to_string(),
+        format!("http.extraHeader=Authorization: Basic {cred}"),
+    ]
+}
+
+pub fn parse_remotes_output(raw: &str) -> Vec<(String, String)> {
+    let mut order = Vec::new();
+    let mut urls: HashMap<String, String> = HashMap::new();
+    for line in raw.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(name), Some(url), Some(kind)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        if !urls.contains_key(name) {
+            order.push(name.to_string());
+        }
+        if kind == "(push)" || !urls.contains_key(name) {
+            urls.insert(name.to_string(), url.to_string());
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|name| urls.remove(&name).map(|u| (name, u)))
+        .collect()
+}
+
+pub fn list_remotes_with_status(repo_path: &str, branch: &str) -> Vec<RemoteInfo> {
+    let Ok(raw) = run_git(repo_path, &["remote", "-v"]) else {
+        return Vec::new();
+    };
+    let head_count = run_git(repo_path, &["rev-list", "--count", "HEAD"])
+        .ok()
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+
+    parse_remotes_output(&raw)
+        .into_iter()
+        .map(|(name, url)| {
+            let tracking_ref = format!("refs/remotes/{name}/{branch}");
+            if let Ok(counts) = run_git(
+                repo_path,
+                &["rev-list", "--left-right", "--count", &format!("{tracking_ref}...HEAD")],
+            ) {
+                let parts: Vec<&str> = counts.split_whitespace().collect();
+                let behind = parts.first().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                let ahead = parts.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                RemoteInfo {
+                    name,
+                    url,
+                    ahead,
+                    behind,
+                    has_tracking: true,
+                }
+            } else {
+                RemoteInfo {
+                    name,
+                    url,
+                    ahead: head_count,
+                    behind: 0,
+                    has_tracking: false,
+                }
+            }
+        })
+        .collect()
+}
+
+pub fn add_remote(repo_path: &str, name: &str, url: &str) -> Result<(), String> {
+    validate_git_repo(repo_path)?;
+    let clean_name = name.trim();
+    let clean_url = url.trim();
+    if clean_name.is_empty() || clean_name.contains(char::is_whitespace) {
+        return Err("Nom de remote invalide".to_string());
+    }
+    if clean_url.is_empty() {
+        return Err("URL du remote requise".to_string());
+    }
+    run_git(repo_path, &["remote", "add", clean_name, clean_url])?;
+    Ok(())
+}
+
+pub fn set_remote_url(repo_path: &str, name: &str, url: &str) -> Result<(), String> {
+    validate_git_repo(repo_path)?;
+    let clean_name = name.trim();
+    let clean_url = url.trim();
+    if clean_name.is_empty() || clean_url.is_empty() {
+        return Err("Nom et URL requis".to_string());
+    }
+    run_git(repo_path, &["remote", "set-url", clean_name, clean_url])?;
+    Ok(())
+}
+
+pub fn remove_remote(repo_path: &str, name: &str) -> Result<(), String> {
+    validate_git_repo(repo_path)?;
+    run_git(repo_path, &["remote", "remove", name.trim()])?;
+    Ok(())
+}
+
+fn parse_numstat(raw: &str, map: &mut HashMap<String, (usize, usize)>) {
+    for line in raw.lines() {
+        let mut cols = line.splitn(3, '\t');
+        if let (Some(a), Some(d), Some(path)) = (cols.next(), cols.next(), cols.next()) {
+            let add = a.parse::<usize>().unwrap_or(0);
+            let del = d.parse::<usize>().unwrap_or(0);
+            let entry = map.entry(path.to_string()).or_insert((0, 0));
+            entry.0 += add;
+            entry.1 += del;
+        }
+    }
+}
+
+pub fn get_repo_status(repo_path: &str) -> Result<RepoStatus, String> {
+    validate_git_repo(repo_path)?;
+    let repo_name = Path::new(repo_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| repo_path.to_string());
+
+    let branch_out = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .unwrap_or_else(|_| "main".to_string());
+    let branch = branch_out.trim().to_string();
+
+    let mut has_upstream = false;
+    let mut ahead = 0usize;
+    let mut behind = 0usize;
+    if let Ok(counts) = run_git(repo_path, &["rev-list", "--left-right", "--count", "@{u}...HEAD"]) {
+        has_upstream = true;
+        let parts: Vec<&str> = counts.split_whitespace().collect();
+        if parts.len() == 2 {
+            behind = parts[0].parse::<usize>().unwrap_or(0);
+            ahead = parts[1].parse::<usize>().unwrap_or(0);
+        }
+    }
+
+    let remotes = list_remotes_with_status(repo_path, &branch);
+
+    let mut stats_map = HashMap::new();
+    if let Ok(unstaged) = run_git(repo_path, &["diff", "--numstat"]) {
+        parse_numstat(&unstaged, &mut stats_map);
+    }
+    if let Ok(staged) = run_git(repo_path, &["diff", "--cached", "--numstat"]) {
+        parse_numstat(&staged, &mut stats_map);
+    }
+
+    let status_raw = run_git(repo_path, &["status", "--porcelain=v1", "-uall"])?;
+    let mut files = Vec::new();
+    for line in status_raw.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let x = line.chars().next().unwrap_or(' ');
+        let y = line.chars().nth(1).unwrap_or(' ');
+        let raw_path = line[3..].trim();
+        let path = if let Some((_, new_p)) = raw_path.split_once(" -> ") {
+            new_p.trim_matches('"').to_string()
+        } else {
+            raw_path.trim_matches('"').to_string()
+        };
+
+        let status = if x == '?' && y == '?' {
+            "??".to_string()
+        } else if x == 'D' || y == 'D' {
+            "D".to_string()
+        } else if x == 'A' || y == 'A' {
+            "A".to_string()
+        } else if x == 'R' || y == 'R' {
+            "R".to_string()
+        } else {
+            "M".to_string()
+        };
+
+        let staged = x != ' ' && x != '?';
+        let (additions, deletions) = if status == "??" {
+            let full = Path::new(repo_path).join(&path);
+            let lines = fs::read_to_string(full)
+                .map(|s| s.lines().count())
+                .unwrap_or(0);
+            (lines, 0)
+        } else {
+            stats_map.get(&path).copied().unwrap_or((0, 0))
+        };
+
+        files.push(ChangedFile {
+            path,
+            status,
+            staged,
+            additions,
+            deletions,
+        });
+    }
+
+    Ok(RepoStatus {
+        repo_path: repo_path.to_string(),
+        repo_name,
+        branch,
+        ahead,
+        behind,
+        has_upstream,
+        files,
+        remotes,
+    })
+}
+
+pub fn get_file_diff(repo_path: &str, file_path: &str, status: &str) -> Result<String, String> {
+    validate_git_repo(repo_path)?;
+    if status == "??" {
+        let full = Path::new(repo_path).join(file_path);
+        let bytes = fs::read(&full).map_err(|e| format!("Lecture impossible: {e}"))?;
+        if let Ok(text) = String::from_utf8(bytes) {
+            let line_count = text.lines().count();
+            let mut out = format!(
+                "diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n@@ -0,0 +1,{1} @@\n",
+                file_path,
+                line_count.max(1)
+            );
+            for (idx, line) in text.lines().take(1500).enumerate() {
+                if idx > 0 {
+                    out.push('\n');
+                }
+                out.push('+');
+                out.push_str(line);
+            }
+            if line_count > 1500 {
+                out.push_str("\n+... (fichier tronqué au-delà de 1500 lignes)");
+            }
+            return Ok(out);
+        }
+        return Ok(format!(
+            "diff --git a/{0} b/{0}\nnew file mode 100644\nBinary file {0} (aperçu non textuel)",
+            file_path
+        ));
+    }
+
+    let mut diff = run_git(repo_path, &["diff", "HEAD", "--", file_path]).unwrap_or_default();
+    if diff.trim().is_empty() {
+        let unstaged = run_git(repo_path, &["diff", "--", file_path]).unwrap_or_default();
+        let staged = run_git(repo_path, &["diff", "--cached", "--", file_path]).unwrap_or_default();
+        diff = format!("{staged}{unstaged}");
+    }
+    if diff.trim().is_empty() {
+        Ok(format!("Aucun diff textuel pour {file_path}"))
+    } else {
+        Ok(diff)
+    }
+}
+
+pub fn get_commit_history(repo_path: &str, limit: usize) -> Result<Vec<CommitInfo>, String> {
+    validate_git_repo(repo_path)?;
+    let unpushed_hashes: std::collections::HashSet<String> =
+        run_git(repo_path, &["rev-list", "@{u}..HEAD"])
+            .map(|out| out.lines().map(|l| l.trim().to_string()).collect())
+            .unwrap_or_default();
+
+    let has_upstream = run_git(repo_path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok();
+    let format_arg = "--format=%H%x1f%h%x1f%s%x1f%an%x1f%ar";
+    let limit_arg = format!("-n{}", limit.clamp(1, 200));
+    let out = match run_git(repo_path, &["log", &limit_arg, format_arg]) {
+        Ok(s) => s,
+        Err(_) => return Ok(Vec::new()),
+    };
+
+    let mut commits = Vec::new();
+    for line in out.lines() {
+        let parts: Vec<&str> = line.split('\x1f').collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let hash = parts[0].to_string();
+        let is_pushed = if has_upstream {
+            !unpushed_hashes.contains(&hash)
+        } else {
+            false
+        };
+        commits.push(CommitInfo {
+            hash,
+            short_hash: parts[1].to_string(),
+            message: parts[2].to_string(),
+            author: parts[3].to_string(),
+            date_relative: parts[4].to_string(),
+            is_pushed,
+        });
+    }
+    Ok(commits)
+}
+
+pub fn get_commit_diff(repo_path: &str, hash: &str) -> Result<String, String> {
+    validate_git_repo(repo_path)?;
+    run_git(repo_path, &["show", "--stat=120", "--patch", hash])
+}
+
+pub fn git_push(
+    repo_path: &str,
+    target: &str,
+    server: &GitNookServerConfig,
+) -> Result<MultiPushResult, String> {
+    validate_git_repo(repo_path)?;
+    let branch = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_string();
+
+    let remotes = list_remotes_with_status(repo_path, &branch);
+    if remotes.is_empty() {
+        return Err("Aucun remote configuré sur ce dépôt".to_string());
+    }
+
+    let targets: Vec<RemoteInfo> = if target.trim().is_empty() || target == "__all__" {
+        remotes
+    } else {
+        remotes
+            .into_iter()
+            .filter(|r| r.name == target)
+            .collect()
+    };
+
+    if targets.is_empty() {
+        return Err(format!("Remote '{target}' introuvable"));
+    }
+
+    let has_upstream = run_git(repo_path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_ok();
+    let mut results = Vec::new();
+
+    for (idx, rem) in targets.iter().enumerate() {
+        let mut args = git_auth_args_for_url(&rem.url, server);
+        args.push("push".to_string());
+        if !rem.has_tracking && (!has_upstream || idx == 0) {
+            args.push("-u".to_string());
+        }
+        args.push(rem.name.clone());
+        args.push(branch.clone());
+
+        match run_git_owned_combined(repo_path, &args) {
+            Ok(out) => {
+                let summary = if out.trim().is_empty() {
+                    "À jour / poussé".to_string()
+                } else {
+                    out.trim()
+                        .lines()
+                        .last()
+                        .unwrap_or("Poussé")
+                        .to_string()
+                };
+                results.push(RemotePushOutcome {
+                    remote: rem.name.clone(),
+                    ok: true,
+                    summary,
+                });
+            }
+            Err(err) => {
+                results.push(RemotePushOutcome {
+                    remote: rem.name.clone(),
+                    ok: false,
+                    summary: err,
+                });
+            }
+        }
+    }
+
+    Ok(MultiPushResult { branch, results })
+}
+
+pub fn git_fetch_all(repo_path: &str, server: &GitNookServerConfig) -> Result<String, String> {
+    validate_git_repo(repo_path)?;
+    let raw = run_git(repo_path, &["remote", "-v"]).unwrap_or_default();
+    let remotes = parse_remotes_output(&raw);
+    if remotes.is_empty() {
+        return Ok("Aucun remote".to_string());
+    }
+    let mut errors = Vec::new();
+    for (name, url) in &remotes {
+        let mut args = git_auth_args_for_url(url, server);
+        args.push("fetch".to_string());
+        args.push("--prune".to_string());
+        args.push(name.clone());
+        if let Err(e) = run_git_owned_combined(repo_path, &args) {
+            errors.push(format!("{name}: {e}"));
+        }
+    }
+    if errors.is_empty() {
+        Ok(format!("{} remote(s) synchronisé(s)", remotes.len()))
+    } else {
+        Err(errors.join(" | "))
+    }
+}
+
+pub fn git_pull(
+    repo_path: &str,
+    remote: Option<&str>,
+    server: &GitNookServerConfig,
+) -> Result<String, String> {
+    validate_git_repo(repo_path)?;
+    let branch = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_string();
+    let raw = run_git(repo_path, &["remote", "-v"]).unwrap_or_default();
+    let remotes = parse_remotes_output(&raw);
+
+    let chosen = remote
+        .and_then(|r| remotes.iter().find(|(n, _)| n == r))
+        .or_else(|| remotes.first());
+
+    let mut args = if let Some((_, url)) = chosen {
+        git_auth_args_for_url(url, server)
+    } else {
+        Vec::new()
+    };
+    args.push("pull".to_string());
+    args.push("--ff-only".to_string());
+    if let Some((name, _)) = chosen {
+        args.push(name.clone());
+        args.push(branch);
+    }
+
+    let out = run_git_owned_combined(repo_path, &args)?;
+    Ok(if out.trim().is_empty() {
+        "Dépôt à jour".to_string()
+    } else {
+        out.trim().to_string()
+    })
+}
+
+pub fn execute_commit_plan(
+    repo_path: &str,
+    plan: &[PlannedCommit],
+) -> Result<Vec<ExecutedCommit>, String> {
+    validate_git_repo(repo_path)?;
+    if plan.is_empty() {
+        return Err("Le plan de commit est vide".to_string());
+    }
+
+    if run_git(repo_path, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+        let _ = run_git(repo_path, &["reset"]);
+    }
+
+    let mut executed = Vec::new();
+    for item in plan {
+        if item.files.is_empty() {
+            continue;
+        }
+        let msg = item.message.trim();
+        if msg.is_empty() {
+            continue;
+        }
+
+        for chunk in item.files.chunks(150) {
+            let mut add_args: Vec<&str> = vec!["add", "-A", "--"];
+            for f in chunk {
+                add_args.push(f.as_str());
+            }
+            run_git(repo_path, &add_args)?;
+        }
+
+        let diff_cached = Command::new("git")
+            .arg("-C")
+            .arg(repo_path)
+            .args(["diff", "--cached", "--quiet"])
+            .env("PATH", enriched_path())
+            .status()
+            .map_err(|e| format!("Échec vérification index git: {e}"))?;
+        if diff_cached.success() {
+            continue;
+        }
+
+        run_git(repo_path, &["commit", "-m", msg])?;
+        let hash = run_git(repo_path, &["rev-parse", "--short", "HEAD"])
+            .unwrap_or_else(|_| "HEAD".to_string())
+            .trim()
+            .to_string();
+
+        executed.push(ExecutedCommit {
+            hash,
+            message: msg.to_string(),
+            files: item.files.clone(),
+        });
+    }
+
+    if executed.is_empty() {
+        return Err("Aucun commit créé (aucun changement validé)".to_string());
+    }
+    Ok(executed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn injects_auth_only_for_matching_gitnook_url() {
+        let server = GitNookServerConfig {
+            url: "https://gitnook.example.com/".to_string(),
+            username: "alice".to_string(),
+            token: "gnp_secret123".to_string(),
+            ssh_host: "gitnook.example.com".to_string(),
+            ssh_port: 2222,
+        };
+        let matching = git_auth_args_for_url("https://gitnook.example.com/alice/demo.git", &server);
+        assert_eq!(matching.len(), 2);
+        assert!(matching[1].starts_with("http.extraHeader=Authorization: Basic "));
+
+        let github = git_auth_args_for_url("https://github.com/example/demo.git", &server);
+        assert!(github.is_empty());
+    }
+
+    #[test]
+    fn parses_multiple_remotes_preferring_push_url() {
+        let raw = "\
+origin\thttps://github.com/example/demo.git (fetch)
+origin\thttps://github.com/example/demo.git (push)
+gitnook\thttps://gitnook.example.com/alice/demo.git (fetch)
+gitnook\thttps://gitnook.example.com/alice/demo.git (push)
+";
+        let list = parse_remotes_output(raw);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].0, "origin");
+        assert_eq!(list[1].0, "gitnook");
+    }
+}

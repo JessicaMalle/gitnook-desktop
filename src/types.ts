@@ -1,0 +1,118 @@
+export type AiProvider =
+  | "agy"
+  | "claude"
+  | "gemini_api"
+  | "anthropic_api"
+  | "open_ai_api";
+
+export interface ProjectEntry {
+  id: string;
+  name: string;
+  path: string;
+  color: string;
+  push_target: string;
+}
+
+export interface GitNookServerConfig {
+  url: string;
+  username: string;
+  token: string;
+  ssh_host: string;
+  ssh_port: number;
+}
+
+export interface AppConfig {
+  projects: ProjectEntry[];
+  active_project_id: string | null;
+  ai_provider: AiProvider;
+  ai_model: string;
+  api_key: string;
+  commit_language: string;
+  preview_before_commit: boolean;
+  theme: "system" | "light" | "dark";
+  gitnook: GitNookServerConfig;
+}
+
+export interface ChangedFile {
+  path: string;
+  status: "M" | "A" | "D" | "R" | "??" | string;
+  staged: boolean;
+  additions: number;
+  deletions: number;
+}
+
+export interface CommitInfo {
+  hash: string;
+  short_hash: string;
+  message: string;
+  author: string;
+  date_relative: string;
+  is_pushed: boolean;
+}
+
+export interface RemoteInfo {
+  name: string;
+  url: string;
+  ahead: number;
+  behind: number;
+  has_tracking: boolean;
+}
+
+export interface RepoStatus {
+  repo_path: string;
+  repo_name: string;
+  branch: string;
+  ahead: number;
+  behind: number;
+  has_upstream: boolean;
+  files: ChangedFile[];
+  remotes: RemoteInfo[];
+}
+
+export interface PlannedCommit {
+  message: string;
+  files: string[];
+}
+
+export interface ExecutedCommit {
+  hash: string;
+  message: string;
+  files: string[];
+}
+
+export interface AiPlanResponse {
+  model_used: string;
+  commits: PlannedCommit[];
+}
+
+export interface AiCommitResult {
+  model_used: string;
+  commits: ExecutedCommit[];
+}
+
+export interface RemotePushOutcome {
+  remote: string;
+  ok: boolean;
+  summary: string;
+}
+
+export interface MultiPushResult {
+  branch: string;
+  results: RemotePushOutcome[];
+}
+
+export interface GitNookConnectionInfo {
+  username: string;
+  ssh_host: string;
+  ssh_port: number;
+}
+
+export interface CliAvailability {
+  agy_available: boolean;
+  claude_available: boolean;
+  agy_lightest_model: string;
+  claude_lightest_model: string;
+  gemini_lightest_model: string;
+  anthropic_lightest_model: string;
+  openai_lightest_model: string;
+}

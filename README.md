@@ -1,0 +1,28 @@
+# GitNook Desktop
+
+Client Git visuel pour **macOS** (Dock + barre de menus), inspiré de GitButler avec icônes **Lucide**, commits IA par modèle léger et synchronisation multi-remotes.
+
+## Écosystème GitNook
+
+- **Serveur auto-hébergé** : [JessicaMalle/gitnook](https://github.com/JessicaMalle/gitnook) — *« Not GitHub, just enough. »* (binaire Rust + SQLite + SSH + Docker).
+- **Client Desktop** : ce dépôt — gère tes diffs, historique, commits IA et pousse vers GitHub + ton instance GitNook en un clic.
+
+## Fonctionnalités
+
+- **Commit IA en 1 clic** : analyse `git status` & `git diff`, découpe en plusieurs commits logiques si besoin, et force systématiquement le modèle le plus léger disponible (`agy`, `claude`, Gemini/Anthropic/OpenAI API).
+- **Commit manuel** : rédaction du message + description et sélection fine des fichiers à commiter.
+- **Multi-remotes (« Ceinture & Bretelles »)** : bouton **Push** avec cible mémorisée par projet (*Tout pousser* ou un remote précis), état `↑` / `↓` par remote, Fetch global et Pull.
+- **Liaison GitNook en 1 clic** : configure l'URL de ton serveur GitNook + ton token HTTP (`gnp_...`) dans les Réglages pour créer/lier un dépôt sans jamais stocker le token dans `.git/config`.
+- **Dock & Barre de menus macOS** : icône en haut de l'écran pour Commit IA / Push / ouvrir la fenêtre.
+
+## Développement & Build
+
+```bash
+npm install
+
+# Mode développement
+npm run tauri dev
+
+# Build bundle macOS (.app)
+npm run tauri build -- --bundles app
+```
