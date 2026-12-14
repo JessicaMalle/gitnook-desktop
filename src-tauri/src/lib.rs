@@ -4,11 +4,13 @@ mod git;
 
 use ai::{AiPlanResponse, CliAvailability};
 use config::{
-    load_config_from_disk, pick_project_color, resolve_active_repo_path, save_config_to_disk,
-    AppConfig, GitNookServerConfig, ProjectEntry,
+    delete_icon_file, load_config_from_disk, pick_project_color, read_icon_as_data_url,
+    resolve_active_repo_path, save_config_to_disk, save_project_icon_file, validate_hex_color,
+    validate_lucide_icon_name, AppConfig, GitNookServerConfig, ProjectEntry,
 };
 use git::{CommitInfo, ExecutedCommit, MultiPushResult, PlannedCommit, RepoStatus};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -67,6 +69,8 @@ fn add_project(path: String) -> Result<AppConfig, String> {
         path,
         color,
         push_target: "__all__".to_string(),
+        icon: None,
+        lucide_icon: None,
     });
     cfg.active_project_id = Some(id);
     save_config_to_disk(&cfg)?;
@@ -76,12 +80,100 @@ fn add_project(path: String) -> Result<AppConfig, String> {
 #[tauri::command]
 fn remove_project(id: String) -> Result<AppConfig, String> {
     let mut cfg = load_config_from_disk()?;
+    if let Some(removed_icon) = cfg
+        .projects
+        .iter()
+        .find(|p| p.id == id)
+        .and_then(|p| p.icon.clone())
+    {
+        delete_icon_file(&removed_icon);
+    }
     cfg.projects.retain(|p| p.id != id);
     if cfg.active_project_id.as_deref() == Some(id.as_str()) {
         cfg.active_project_id = cfg.projects.first().map(|p| p.id.clone());
     }
     save_config_to_disk(&cfg)?;
     Ok(cfg)
+}
+
+#[tauri::command]
+fn set_project_icon(id: String, source_path: String) -> Result<AppConfig, String> {
+    let mut cfg = load_config_from_disk()?;
+    if !cfg.projects.iter().any(|p| p.id == id) {
+        return Err("Projet introuvable".to_string());
+    }
+    let filename = save_project_icon_file(&id, &source_path)?;
+    if let Some(proj) = cfg.projects.iter_mut().find(|p| p.id == id) {
+        if let Some(old) = proj.icon.take() {
+            if old != filename {
+                delete_icon_file(&old);
+            }
+        }
+        proj.icon = Some(filename);
+        proj.lucide_icon = None;
+    }
+    save_config_to_disk(&cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn clear_project_icon(id: String) -> Result<AppConfig, String> {
+    let mut cfg = load_config_from_disk()?;
+    if let Some(proj) = cfg.projects.iter_mut().find(|p| p.id == id) {
+        if let Some(old) = proj.icon.take() {
+            delete_icon_file(&old);
+        }
+    }
+    save_config_to_disk(&cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn set_project_color(id: String, color: String) -> Result<AppConfig, String> {
+    let clean_color = validate_hex_color(&color)?;
+    let mut cfg = load_config_from_disk()?;
+    let proj = cfg
+        .projects
+        .iter_mut()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "Projet introuvable".to_string())?;
+    proj.color = clean_color;
+    save_config_to_disk(&cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn set_project_lucide_icon(id: String, icon_name: Option<String>) -> Result<AppConfig, String> {
+    let validated = match icon_name {
+        Some(raw) => Some(validate_lucide_icon_name(&raw)?),
+        None => None,
+    };
+    let mut cfg = load_config_from_disk()?;
+    let proj = cfg
+        .projects
+        .iter_mut()
+        .find(|p| p.id == id)
+        .ok_or_else(|| "Projet introuvable".to_string())?;
+    if let Some(old) = proj.icon.take() {
+        delete_icon_file(&old);
+    }
+    proj.lucide_icon = validated;
+    save_config_to_disk(&cfg)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+fn get_project_icons() -> Result<HashMap<String, String>, String> {
+    let cfg = load_config_from_disk()?;
+    let mut icons = HashMap::new();
+    for proj in &cfg.projects {
+        if let Some(filename) = &proj.icon {
+            if let Some(data_url) = read_icon_as_data_url(filename) {
+                icons.insert(proj.id.clone(), data_url);
+            }
+        }
+    }
+    Ok(icons)
 }
 
 #[tauri::command]
@@ -427,6 +519,11 @@ pub fn run() {
             add_project,
             remove_project,
             set_project_push_target,
+            set_project_icon,
+            clear_project_icon,
+            set_project_color,
+            set_project_lucide_icon,
+            get_project_icons,
             get_repo_status,
             get_file_diff,
             get_commit_history,

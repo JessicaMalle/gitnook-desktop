@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { api } from "./api";
 import { CommitPreviewModal } from "./components/CommitPreviewModal";
 import { DiffViewer } from "./components/DiffViewer";
+import { ProjectAppearanceModal } from "./components/ProjectAppearanceModal";
 import { ProjectRail } from "./components/ProjectRail";
+import { ProjectsMenuModal } from "./components/ProjectsMenuModal";
 import { RemotesModal } from "./components/RemotesModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { Sidebar, type SidebarTab } from "./components/Sidebar";
@@ -48,6 +50,7 @@ export function App() {
 
   const [refreshing, setRefreshing] = useState(false);
   const [opsByProject, setOpsByProject] = useState<Record<string, ProjectOpState>>({});
+  const [projectIcons, setProjectIcons] = useState<Record<string, string>>({});
   const [appVersion, setAppVersion] = useState<string>(__APP_VERSION__);
 
   useEffect(() => {
@@ -58,6 +61,8 @@ export function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [remotesOpen, setRemotesOpen] = useState(false);
+  const [projectsMenuOpen, setProjectsMenuOpen] = useState(false);
+  const [appearanceProjectId, setAppearanceProjectId] = useState<string | null>(null);
   const [previewPlan, setPreviewPlan] = useState<{
     projectId: string;
     projectName: string;
@@ -75,6 +80,11 @@ export function App() {
       null
     );
   }, [config]);
+
+  const appearanceProject = useMemo(
+    () => config?.projects.find((p) => p.id === appearanceProjectId) ?? null,
+    [config, appearanceProjectId],
+  );
 
   const activeProjectIdRef = useRef<string | null>(null);
   const activeProjectPathRef = useRef<string | null>(null);
@@ -164,6 +174,11 @@ export function App() {
       .catch((err) => {
         showToast({ kind: "error", title: "Erreur initialisation", detail: String(err) });
       });
+
+    api
+      .getProjectIcons()
+      .then(setProjectIcons)
+      .catch(() => {});
 
     api
       .checkCliAvailability()
@@ -482,9 +497,20 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setProjectsMenuOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const handleAddProject = async () => {
     try {
-      const selected = await openFolderDialog({
+      const selected = await openDialog({
         directory: true,
         multiple: false,
         title: "Choisir un dépôt Git",
@@ -495,6 +521,85 @@ export function App() {
       }
     } catch (err) {
       showToast({ kind: "error", title: "Impossible d'ajouter le dépôt", detail: String(err) });
+    }
+  };
+
+  const handlePickProjectIcon = async (projectId: string) => {
+    try {
+      const selected = await openDialog({
+        directory: false,
+        multiple: false,
+        title: "Choisir une image pour le projet",
+        filters: [
+          {
+            name: "Images",
+            extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg"],
+          },
+        ],
+      });
+      if (typeof selected === "string" && selected) {
+        const nextCfg = await api.setProjectIcon(projectId, selected);
+        setConfig(nextCfg);
+        setProjectIcons(await api.getProjectIcons());
+        showToast({ kind: "success", title: "Image du projet mise à jour" });
+      }
+    } catch (err) {
+      showToast({
+        kind: "error",
+        title: "Impossible d'enregistrer l'image",
+        detail: String(err),
+      });
+    }
+  };
+
+  const handleClearProjectIcon = async (projectId: string) => {
+    try {
+      const nextCfg = await api.clearProjectIcon(projectId);
+      setConfig(nextCfg);
+      setProjectIcons((prev) => {
+        const next = { ...prev };
+        delete next[projectId];
+        return next;
+      });
+      showToast({ kind: "success", title: "Image du projet retirée" });
+    } catch (err) {
+      showToast({
+        kind: "error",
+        title: "Impossible de retirer l'image",
+        detail: String(err),
+      });
+    }
+  };
+
+  const handleSetProjectColor = async (projectId: string, color: string) => {
+    try {
+      const nextCfg = await api.setProjectColor(projectId, color);
+      setConfig(nextCfg);
+    } catch (err) {
+      showToast({
+        kind: "error",
+        title: "Impossible de changer la couleur",
+        detail: String(err),
+      });
+    }
+  };
+
+  const handleSetProjectLucideIcon = async (projectId: string, iconName: string | null) => {
+    try {
+      const nextCfg = await api.setProjectLucideIcon(projectId, iconName);
+      setConfig(nextCfg);
+      setProjectIcons((prev) => {
+        if (!(projectId in prev)) return prev;
+        const next = { ...prev };
+        delete next[projectId];
+        return next;
+      });
+    } catch (err) {
+      showToast({
+        kind: "error",
+        title: "Impossible de changer l'icône",
+        detail: String(err),
+      });
     }
   };
 
@@ -512,10 +617,15 @@ export function App() {
     setConfig(nextCfg);
   };
 
-  const handleRemoveActiveProject = async () => {
-    if (!activeProject) return;
-    const nextCfg = await api.removeProject(activeProject.id);
+  const handleRemoveProject = async (projectId: string) => {
+    const nextCfg = await api.removeProject(projectId);
     setConfig(nextCfg);
+    setProjectIcons((prev) => {
+      if (!(projectId in prev)) return prev;
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
   };
 
   const handleCycleTheme = async () => {
@@ -550,10 +660,16 @@ export function App() {
         projects={config?.projects ?? []}
         activeProjectId={activeProject?.id ?? null}
         opsByProject={opsByProject}
+        initialsMode={config?.initials_mode ?? "smart"}
+        projectIcons={projectIcons}
         theme={config?.theme ?? "system"}
         version={appVersion}
         onSelectProject={(id) => void handleSelectProject(id)}
+        onOpenProjectsMenu={() => setProjectsMenuOpen(true)}
         onAddProject={() => void handleAddProject()}
+        onCustomizeProject={(id) => setAppearanceProjectId(id)}
+        onPickProjectIcon={(id) => void handlePickProjectIcon(id)}
+        onResetProjectVisual={(id) => void handleSetProjectLucideIcon(id, null)}
         onCycleTheme={() => void handleCycleTheme()}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -597,7 +713,8 @@ export function App() {
         onPush={() => void handlePush()}
         onPull={(remote) => void handlePull(remote)}
         onRefresh={() => activeProject && void refreshRepo(activeProject.path)}
-        onRemoveActiveProject={() => void handleRemoveActiveProject()}
+        onOpenProjectsMenu={() => setProjectsMenuOpen(true)}
+        onRemoveActiveProject={() => activeProject && void handleRemoveProject(activeProject.id)}
       />
 
       <DiffViewer
@@ -615,8 +732,26 @@ export function App() {
           config={config}
           cli={cli}
           version={appVersion}
+          projectIcons={projectIcons}
+          onCustomizeProject={(id) => setAppearanceProjectId(id)}
+          onPickProjectIcon={(id) => void handlePickProjectIcon(id)}
+          onResetProjectVisual={(id) => void handleSetProjectLucideIcon(id, null)}
           onClose={() => setSettingsOpen(false)}
           onSave={(next) => void handleSaveSettings(next)}
+        />
+      )}
+
+      {config && (
+        <ProjectAppearanceModal
+          open={Boolean(appearanceProject)}
+          project={appearanceProject}
+          initialsMode={config.initials_mode ?? "smart"}
+          iconUrl={appearanceProject ? projectIcons[appearanceProject.id] : undefined}
+          onClose={() => setAppearanceProjectId(null)}
+          onSetColor={(id, color) => void handleSetProjectColor(id, color)}
+          onSetLucideIcon={(id, iconName) => void handleSetProjectLucideIcon(id, iconName)}
+          onPickImage={(id) => void handlePickProjectIcon(id)}
+          onClearImage={(id) => void handleClearProjectIcon(id)}
         />
       )}
 
@@ -644,6 +779,20 @@ export function App() {
         commits={previewPlan?.commits ?? []}
         onClose={() => setPreviewPlan(null)}
         onConfirm={(commits) => void handleConfirmPreview(commits)}
+      />
+
+      <ProjectsMenuModal
+        open={projectsMenuOpen}
+        projects={config?.projects ?? []}
+        activeProjectId={activeProject?.id ?? null}
+        opsByProject={opsByProject}
+        initialsMode={config?.initials_mode ?? "smart"}
+        projectIcons={projectIcons}
+        onClose={() => setProjectsMenuOpen(false)}
+        onSelectProject={(id) => void handleSelectProject(id)}
+        onAddProject={() => void handleAddProject()}
+        onCustomizeProject={(id) => setAppearanceProjectId(id)}
+        onRemoveProject={(id) => void handleRemoveProject(id)}
       />
 
       {toast && (

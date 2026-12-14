@@ -1,3 +1,5 @@
+export type InitialsMode = "smart" | "first_two" | "first_last";
+
 export type AiProvider =
   | "agy"
   | "claude"
@@ -11,6 +13,8 @@ export interface ProjectEntry {
   path: string;
   color: string;
   push_target: string;
+  icon?: string | null;
+  lucide_icon?: string | null;
 }
 
 export interface GitNookServerConfig {
@@ -30,6 +34,7 @@ export interface AppConfig {
   commit_language: string;
   preview_before_commit: boolean;
   theme: "system" | "light" | "dark";
+  initials_mode: InitialsMode;
   gitnook: GitNookServerConfig;
 }
 

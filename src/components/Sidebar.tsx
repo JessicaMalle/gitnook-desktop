@@ -5,6 +5,7 @@ import {
   ArrowUpFromLine,
   Check,
   CheckCircle2,
+  ChevronsUpDown,
   CloudDownload,
   CloudUpload,
   Cpu,
@@ -53,6 +54,7 @@ interface SidebarProps {
   onPush: () => void;
   onPull: (remote?: string) => void;
   onRefresh: () => void;
+  onOpenProjectsMenu: () => void;
   onRemoveActiveProject: () => void;
 }
 
@@ -95,6 +97,7 @@ export function Sidebar({
   onPush,
   onPull,
   onRefresh,
+  onOpenProjectsMenu,
   onRemoveActiveProject,
 }: SidebarProps) {
   const changeCount = status?.files.length ?? 0;
@@ -189,10 +192,21 @@ export function Sidebar({
     <aside className="sidebar" aria-label="Dépôt et actions">
       <div className="repo-card">
         <div className="repo-top">
-          <div className="repo-title-group">
-            <h2 className="repo-name">{status?.repo_name ?? "Aucun projet"}</h2>
-            <div className="repo-path">{status?.repo_path ?? "Sélectionne un dépôt Git"}</div>
-          </div>
+          <button
+            type="button"
+            className="repo-switcher-trigger"
+            title="Changer de dépôt (⌘K)"
+            aria-label="Changer de dépôt"
+            onClick={onOpenProjectsMenu}
+          >
+            <div className="repo-title-group">
+              <div className="repo-name-row">
+                <h2 className="repo-name">{status?.repo_name ?? "Aucun projet"}</h2>
+                <ChevronsUpDown size={14} className="repo-switcher-chevron" aria-hidden="true" />
+              </div>
+              <div className="repo-path">{status?.repo_path ?? "Sélectionne un dépôt Git"}</div>
+            </div>
+          </button>
           <div className="repo-actions-mini">
             <button
               type="button"

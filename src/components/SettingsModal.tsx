@@ -1,27 +1,52 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Cpu, Globe, Loader2, X } from "lucide-react";
+import { Check, Cpu, Globe, ImagePlus, Loader2, Palette, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { AiProvider, AppConfig, CliAvailability } from "../types";
+import { INITIALS_MODES, computeProjectInitials } from "../utils/initials";
+import { getContrastForeground, getLucideIconById } from "../utils/projectIcons";
 
 interface SettingsModalProps {
   open: boolean;
   config: AppConfig;
   cli: CliAvailability | null;
   version: string;
+  projectIcons: Record<string, string>;
+  onCustomizeProject: (id: string) => void;
+  onPickProjectIcon: (id: string) => void;
+  onResetProjectVisual: (id: string) => void;
   onClose: () => void;
   onSave: (next: AppConfig) => void;
 }
 
-export function SettingsModal({ open, config, cli, version, onClose, onSave }: SettingsModalProps) {
+export function SettingsModal({
+  open,
+  config,
+  cli,
+  version,
+  projectIcons,
+  onCustomizeProject,
+  onPickProjectIcon,
+  onResetProjectVisual,
+  onClose,
+  onSave,
+}: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const wasOpenRef = useRef(false);
   const [draft, setDraft] = useState<AppConfig>(config);
   const [testingGn, setTestingGn] = useState(false);
   const [gnStatus, setGnStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   useEffect(() => {
-    setDraft(config);
-    setGnStatus(null);
-  }, [config, open]);
+    if (open && !wasOpenRef.current) {
+      setDraft(config);
+      setGnStatus(null);
+    }
+    wasOpenRef.current = open;
+  }, [open, config]);
+
+  useEffect(() => {
+    setDraft((prev) => ({ ...prev, projects: config.projects }));
+  }, [config.projects]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -43,10 +68,10 @@ export function SettingsModal({ open, config, cli, version, onClose, onSave }: S
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };
     const onDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
+      pressedOutside = e.target === dialog && isOutside(e);
     };
     const onUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) dialog.close();
+      if (pressedOutside && e.target === dialog && isOutside(e)) dialog.close();
     };
     dialog.addEventListener("pointerdown", onDown);
     dialog.addEventListener("pointerup", onUp);
@@ -285,6 +310,117 @@ export function SettingsModal({ open, config, cli, version, onClose, onSave }: S
               <option value="dark">Sombre (Velours)</option>
             </select>
           </label>
+        </div>
+
+        {/* Barre latérale & icônes des projets */}
+        <div className="section-card">
+          <strong style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+            <Sparkles size={15} style={{ color: "var(--accent)" }} />
+            Barre latérale & icônes des projets
+          </strong>
+
+          <div className="field">
+            <span className="field-label">Mode d'initiales (lorsqu'aucune image n'est définie)</span>
+            <div className="initials-mode-grid">
+              {INITIALS_MODES.map((m) => {
+                const selected = (draft.initials_mode ?? "smart") === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`provider-card ${selected ? "selected" : ""}`}
+                    onClick={() => setDraft({ ...draft, initials_mode: m.id })}
+                  >
+                    <div className="provider-title">
+                      <span>{m.label}</span>
+                      {selected && <Check size={14} style={{ color: "var(--accent)" }} />}
+                    </div>
+                    <div className="provider-sub">{m.description}</div>
+                    <div className="provider-sub" style={{ fontFamily: "ui-monospace, monospace" }}>
+                      {m.example}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="field">
+            <span className="field-label">Couleurs & icônes des projets</span>
+            <span className="provider-sub">
+              Choisis une couleur, une icône de la bibliothèque ou une image locale (~/.config/gitnook-desktop/icons/).
+            </span>
+            {draft.projects.length === 0 ? (
+              <div className="provider-sub">Aucun projet ajouté pour le moment.</div>
+            ) : (
+              <div className="project-icon-list">
+                {draft.projects.map((proj) => {
+                  const iconUrl = projectIcons[proj.id];
+                  const LucideIcon = iconUrl ? null : getLucideIconById(proj.lucide_icon);
+                  const previewInitials = computeProjectInitials(
+                    proj.name,
+                    draft.initials_mode ?? "smart",
+                  );
+                  const hasCustomVisual = Boolean(iconUrl || LucideIcon);
+                  return (
+                    <div key={proj.id} className="project-icon-row">
+                      <div
+                        className={`project-icon-preview ${iconUrl ? "has-icon" : ""}`}
+                        style={{
+                          backgroundColor: iconUrl ? "var(--bg-surface)" : proj.color,
+                          color: iconUrl ? undefined : getContrastForeground(proj.color),
+                        }}
+                      >
+                        {iconUrl ? (
+                          <img src={iconUrl} alt="" className="rail-tile-img" draggable={false} />
+                        ) : LucideIcon ? (
+                          <LucideIcon size={16} strokeWidth={2.1} />
+                        ) : (
+                          previewInitials
+                        )}
+                      </div>
+                      <div className="project-icon-meta">
+                        <div style={{ fontWeight: 600, fontSize: 12.5 }}>{proj.name}</div>
+                        <div className="provider-sub" title={proj.path}>
+                          {proj.path}
+                        </div>
+                      </div>
+                      <div className="project-icon-actions">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => onCustomizeProject(proj.id)}
+                        >
+                          <Palette size={13} />
+                          Personnaliser
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          title="Choisir une image locale"
+                          onClick={() => onPickProjectIcon(proj.id)}
+                        >
+                          <ImagePlus size={13} />
+                          Image
+                        </button>
+                        {hasCustomVisual && (
+                          <button
+                            type="button"
+                            className="btn-danger"
+                            title="Revenir aux initiales"
+                            aria-label={`Revenir aux initiales pour ${proj.name}`}
+                            onClick={() => onResetProjectVisual(proj.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         <label className="checkbox-row">

@@ -19,6 +19,14 @@ export const api = {
   removeProject: (id: string) => invoke<AppConfig>("remove_project", { id }),
   setProjectPushTarget: (id: string, target: string) =>
     invoke<AppConfig>("set_project_push_target", { id, target }),
+  setProjectIcon: (id: string, sourcePath: string) =>
+    invoke<AppConfig>("set_project_icon", { id, sourcePath }),
+  clearProjectIcon: (id: string) => invoke<AppConfig>("clear_project_icon", { id }),
+  setProjectColor: (id: string, color: string) =>
+    invoke<AppConfig>("set_project_color", { id, color }),
+  setProjectLucideIcon: (id: string, iconName: string | null) =>
+    invoke<AppConfig>("set_project_lucide_icon", { id, iconName }),
+  getProjectIcons: () => invoke<Record<string, string>>("get_project_icons"),
 
   getRepoStatus: (repoPath: string) =>
     invoke<RepoStatus>("get_repo_status", { repoPath }),
