@@ -1841,3 +1841,272 @@ dialog.projects-menu-dialog {
   background: var(--bg-subtle);
   color: var(--text-secondary);
 }
+
+/* ── Add Project Modal ───────────────────────────── */
+dialog.add-project-dialog {
+  width: min(680px, 94vw);
+}
+
+.add-project-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-canvas);
+}
+
+.add-remote-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.add-remote-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.add-remote-source-pill:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.add-remote-source-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.add-project-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.add-project-tab:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.add-project-tab.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.path-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.add-clone-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.add-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.add-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.add-scope-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.add-scope-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.add-inline-notice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.add-inline-notice.warn {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: var(--text-primary);
+}
+
+.add-inline-notice.error {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: var(--danger);
+}
+
+.add-inline-notice.info {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.add-repo-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 28px 18px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.add-repo-state.card {
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-canvas);
+}
+
+.add-repo-state.error {
+  color: var(--danger);
+}
+
+.add-remote-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.add-remote-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-canvas);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.add-remote-row:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.add-remote-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.add-remote-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.add-remote-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-remote-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+
+.add-remote-badge.private {
+  color: var(--accent-rose);
+  border-color: rgba(219, 39, 119, 0.3);
+  background: rgba(219, 39, 119, 0.08);
+}
+
+.add-remote-badge.added {
+  color: var(--success);
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.add-remote-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-remote-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.add-remote-sub span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.add-remote-actions {
+  flex-shrink: 0;
+}

@@ -24,6 +24,22 @@ pub struct GitHubLinkResult {
     pub username: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteRepoItem {
+    pub provider: String,
+    pub owner: String,
+    pub name: String,
+    pub full_name: String,
+    pub description: String,
+    pub is_private: bool,
+    pub default_branch: String,
+    pub http_url: String,
+    pub ssh_url: String,
+    pub updated_at: String,
+    pub language: String,
+    pub stars: u64,
+}
+
 #[derive(Debug, Clone)]
 struct GhAuthInfo {
     username: String,
@@ -474,6 +490,167 @@ pub async fn link_github_repo(
         created,
         username,
     })
+}
+
+fn parse_github_repo_item(v: &serde_json::Value) -> Option<RemoteRepoItem> {
+    let name = v["name"].as_str()?.to_string();
+    let owner = v["owner"]["login"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    let full_name = v["full_name"]
+        .as_str()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            if owner.is_empty() {
+                name.clone()
+            } else {
+                format!("{owner}/{name}")
+            }
+        });
+    let http_url = v["clone_url"]
+        .as_str()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("https://github.com/{full_name}.git"));
+    let ssh_url = v["ssh_url"]
+        .as_str()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("git@github.com:{full_name}.git"));
+
+    Some(RemoteRepoItem {
+        provider: "github".to_string(),
+        owner,
+        name,
+        full_name,
+        description: v["description"].as_str().unwrap_or("").to_string(),
+        is_private: v["private"].as_bool().unwrap_or(false),
+        default_branch: v["default_branch"].as_str().unwrap_or("main").to_string(),
+        http_url,
+        ssh_url,
+        updated_at: v["pushed_at"]
+            .as_str()
+            .or_else(|| v["updated_at"].as_str())
+            .unwrap_or("")
+            .to_string(),
+        language: v["language"].as_str().unwrap_or("").to_string(),
+        stars: v["stargazers_count"].as_u64().unwrap_or(0),
+    })
+}
+
+pub async fn list_github_user_repos(saved: &GitHubConfig) -> Result<Vec<RemoteRepoItem>, String> {
+    let saved_clone = saved.clone();
+    let (token, _source) = tokio::task::spawn_blocking(move || resolve_github_token(&saved_clone))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
+        .ok_or_else(|| {
+            "Aucune authentification GitHub détectée. Connecte-toi avec `gh auth login` ou ajoute un token GitHub dans les Réglages."
+                .to_string()
+        })?;
+
+    let client = reqwest::Client::new();
+    let res = client
+        .get("https://api.github.com/user/repos")
+        .query(&[
+            ("affiliation", "owner,collaborator,organization_member"),
+            ("sort", "updated"),
+            ("direction", "desc"),
+            ("per_page", "100"),
+        ])
+        .header("User-Agent", "GitNook-Desktop")
+        .header("Accept", "application/vnd.github+json")
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("Connexion impossible à GitHub: {}", git::redact_secrets(&e.to_string())))?;
+
+    if !res.status().is_success() {
+        return Err(format!("GitHub a répondu HTTP {}", res.status()));
+    }
+
+    let arr: Vec<serde_json::Value> = res
+        .json()
+        .await
+        .map_err(|e| format!("Réponse GitHub illisible: {e}"))?;
+
+    Ok(arr.iter().filter_map(parse_github_repo_item).collect())
+}
+
+pub async fn search_github_repos(
+    query: &str,
+    saved: &GitHubConfig,
+) -> Result<Vec<RemoteRepoItem>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let saved_clone = saved.clone();
+    let token_opt = tokio::task::spawn_blocking(move || resolve_github_token(&saved_clone))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))?
+        .map(|(t, _)| t);
+
+    let client = reqwest::Client::new();
+
+    // Direct lookup if query looks like `owner/repo` (supports private repos too)
+    let clean_slug = q
+        .trim_start_matches("https://github.com/")
+        .trim_start_matches("http://github.com/")
+        .trim_end_matches(".git")
+        .trim_matches('/');
+    let parts: Vec<&str> = clean_slug.split('/').collect();
+    if parts.len() == 2
+        && !parts[0].is_empty()
+        && !parts[1].is_empty()
+        && !clean_slug.chars().any(char::is_whitespace)
+    {
+        let mut req = client
+            .get(format!("https://api.github.com/repos/{}/{}", parts[0], parts[1]))
+            .header("User-Agent", "GitNook-Desktop")
+            .header("Accept", "application/vnd.github+json");
+        if let Some(ref tok) = token_opt {
+            req = req.bearer_auth(tok);
+        }
+        if let Ok(res) = req.send().await {
+            if res.status().is_success() {
+                if let Ok(val) = res.json::<serde_json::Value>().await {
+                    if let Some(item) = parse_github_repo_item(&val) {
+                        return Ok(vec![item]);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut req = client
+        .get("https://api.github.com/search/repositories")
+        .query(&[("q", q), ("per_page", "30"), ("sort", "stars")])
+        .header("User-Agent", "GitNook-Desktop")
+        .header("Accept", "application/vnd.github+json");
+    if let Some(ref tok) = token_opt {
+        req = req.bearer_auth(tok);
+    }
+
+    let res = req
+        .send()
+        .await
+        .map_err(|e| format!("Recherche GitHub impossible: {}", git::redact_secrets(&e.to_string())))?;
+
+    if !res.status().is_success() {
+        return Err(format!("Recherche GitHub a répondu HTTP {}", res.status()));
+    }
+
+    let val: serde_json::Value = res
+        .json()
+        .await
+        .map_err(|e| format!("Réponse recherche GitHub illisible: {e}"))?;
+
+    let items = val["items"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(parse_github_repo_item).collect())
+        .unwrap_or_default();
+
+    Ok(items)
 }
 
 #[cfg(test)]

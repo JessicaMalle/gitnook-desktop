@@ -6,11 +6,12 @@ mod github;
 use ai::{AiPlanResponse, CliAvailability};
 use config::{
     delete_icon_file, load_config_from_disk, pick_project_color, read_icon_as_data_url,
-    resolve_active_repo_path, save_config_to_disk, save_project_icon_file, validate_hex_color,
-    validate_lucide_icon_name, AppConfig, GitNookServerConfig, ProjectEntry,
+    resolve_active_repo_path, resolve_default_clone_dir, save_config_to_disk,
+    save_project_icon_file, validate_hex_color, validate_lucide_icon_name, AppConfig,
+    GitNookServerConfig, ProjectEntry,
 };
-use git::{CommitInfo, ExecutedCommit, MultiPushResult, PlannedCommit, RepoStatus};
-use github::{GitHubLinkResult, GitHubLocalConfig};
+use git::{CommitInfo, ExecutedCommit, MultiPushResult, PathInspection, PlannedCommit, RepoStatus};
+use github::{GitHubLinkResult, GitHubLocalConfig, RemoteRepoItem};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -43,10 +44,12 @@ fn save_config(config: AppConfig) -> Result<AppConfig, String> {
     Ok(config)
 }
 
-#[tauri::command]
-fn add_project(path: String) -> Result<AppConfig, String> {
+fn add_project_to_config(path: String, remember_clone_dir: Option<&str>) -> Result<AppConfig, String> {
     git::validate_git_repo(&path)?;
     let mut cfg = load_config_from_disk()?;
+    if let Some(dir) = remember_clone_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        cfg.default_clone_dir = dir.to_string();
+    }
     if let Some(existing) = cfg.projects.iter().find(|p| p.path == path) {
         cfg.active_project_id = Some(existing.id.clone());
         save_config_to_disk(&cfg)?;
@@ -77,6 +80,46 @@ fn add_project(path: String) -> Result<AppConfig, String> {
     cfg.active_project_id = Some(id);
     save_config_to_disk(&cfg)?;
     Ok(cfg)
+}
+
+#[tauri::command]
+fn add_project(path: String) -> Result<AppConfig, String> {
+    add_project_to_config(path, None)
+}
+
+#[tauri::command]
+fn get_default_clone_dir() -> Result<String, String> {
+    let cfg = load_config_from_disk()?;
+    Ok(resolve_default_clone_dir(&cfg.default_clone_dir))
+}
+
+#[tauri::command]
+fn inspect_directory(path: String) -> PathInspection {
+    git::inspect_directory(&path)
+}
+
+#[tauri::command]
+async fn init_git_repo(
+    parent_dir: String,
+    folder_name: Option<String>,
+    default_branch: String,
+    create_readme: bool,
+    initial_commit: bool,
+) -> Result<AppConfig, String> {
+    let parent_for_cfg = parent_dir.clone();
+    let created_path = tokio::task::spawn_blocking(move || {
+        git::init_git_repo(
+            &parent_dir,
+            folder_name.as_deref(),
+            &default_branch,
+            create_readme,
+            initial_commit,
+        )
+    })
+    .await
+    .map_err(|e| format!("Tâche interrompue: {e}"))??;
+
+    add_project_to_config(created_path, Some(&parent_for_cfg))
 }
 
 #[tauri::command]
@@ -473,6 +516,136 @@ async fn link_github_repo(
 }
 
 #[tauri::command]
+async fn list_gitnook_repos() -> Result<Vec<RemoteRepoItem>, String> {
+    let mut cfg = load_config_from_disk()?;
+    let base = cfg.gitnook.url.trim().trim_end_matches('/').to_string();
+    let tok = cfg.gitnook.token.trim().to_string();
+    if base.is_empty() || tok.is_empty() {
+        return Err("Configure d'abord ton serveur GitNook et ton token dans les Réglages".to_string());
+    }
+
+    // Ensure ssh_host / ssh_port / username are populated
+    let mut ssh_host = cfg.gitnook.ssh_host.trim().to_string();
+    let mut ssh_port = cfg.gitnook.ssh_port;
+    if ssh_host.is_empty() || cfg.gitnook.username.trim().is_empty() {
+        if let Ok(info) = test_gitnook_connection(base.clone(), tok.clone()).await {
+            ssh_host = info.ssh_host.clone();
+            ssh_port = info.ssh_port;
+            cfg.gitnook.username = info.username;
+            cfg.gitnook.ssh_host = info.ssh_host;
+            cfg.gitnook.ssh_port = info.ssh_port;
+            let _ = save_config_to_disk(&cfg);
+        }
+    }
+    if ssh_host.is_empty() {
+        ssh_host = base
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .split(':')
+            .next()
+            .unwrap_or("localhost")
+            .to_string();
+    }
+
+    let client = reqwest::Client::new();
+    let res = client
+        .get(format!("{base}/api/repos"))
+        .bearer_auth(&tok)
+        .send()
+        .await
+        .map_err(|e| format!("Connexion impossible à GitNook: {}", git::redact_secrets(&e.to_string())))?;
+
+    if !res.status().is_success() {
+        return Err(format!("GitNook a répondu HTTP {}", res.status()));
+    }
+
+    let arr: Vec<serde_json::Value> = res
+        .json()
+        .await
+        .map_err(|e| format!("Réponse GitNook illisible: {e}"))?;
+
+    let items = arr
+        .iter()
+        .filter_map(|v| {
+            let name = v["name"].as_str()?.to_string();
+            let owner = v["owner"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| cfg.gitnook.username.clone());
+            let full_name = if owner.is_empty() {
+                name.clone()
+            } else {
+                format!("{owner}/{name}")
+            };
+            let http_url = format!("{base}/{full_name}.git");
+            let ssh_url = if ssh_port == 22 {
+                format!("ssh://git@{ssh_host}/{full_name}.git")
+            } else {
+                format!("ssh://git@{ssh_host}:{ssh_port}/{full_name}.git")
+            };
+            Some(RemoteRepoItem {
+                provider: "gitnook".to_string(),
+                owner,
+                name,
+                full_name,
+                description: v["description"].as_str().unwrap_or("").to_string(),
+                is_private: v["is_private"].as_bool().unwrap_or(false),
+                default_branch: v["default_branch"].as_str().unwrap_or("main").to_string(),
+                http_url,
+                ssh_url,
+                updated_at: v["last_commit_date"]
+                    .as_str()
+                    .or_else(|| v["created_at"].as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                language: String::new(),
+                stars: 0,
+            })
+        })
+        .collect();
+
+    Ok(items)
+}
+
+#[tauri::command]
+async fn list_github_repos() -> Result<Vec<RemoteRepoItem>, String> {
+    let cfg = load_config_from_disk()?;
+    github::list_github_user_repos(&cfg.github).await
+}
+
+#[tauri::command]
+async fn search_github_repos(query: String) -> Result<Vec<RemoteRepoItem>, String> {
+    let cfg = load_config_from_disk()?;
+    github::search_github_repos(&query, &cfg.github).await
+}
+
+#[tauri::command]
+async fn clone_remote_repo(
+    url: String,
+    parent_dir: String,
+    folder_name: String,
+) -> Result<AppConfig, String> {
+    let cfg = load_config_from_disk()?;
+    let parent_for_cfg = parent_dir.clone();
+    let cloned_path = tokio::task::spawn_blocking(move || {
+        let resolved_gh = github::resolve_github_token(&cfg.github).map(|(t, _)| t);
+        git::clone_repo(
+            &url,
+            &parent_dir,
+            &folder_name,
+            &cfg.gitnook,
+            &cfg.github,
+            resolved_gh.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Tâche interrompue: {e}"))??;
+
+    add_project_to_config(cloned_path, Some(&parent_for_cfg))
+}
+
+#[tauri::command]
 async fn check_cli_availability() -> CliAvailability {
     ai::check_cli_availability().await
 }
@@ -563,6 +736,9 @@ pub fn run() {
             load_config,
             save_config,
             add_project,
+            get_default_clone_dir,
+            inspect_directory,
+            init_git_repo,
             remove_project,
             set_project_push_target,
             set_project_icon,
@@ -585,9 +761,13 @@ pub fn run() {
             git_pull,
             test_gitnook_connection,
             link_gitnook_repo,
+            list_gitnook_repos,
             detect_github_config,
             test_github_connection,
             link_github_repo,
+            list_github_repos,
+            search_github_repos,
+            clone_remote_repo,
             check_cli_availability,
         ])
         .run(tauri::generate_context!())

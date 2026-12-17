@@ -59,6 +59,29 @@ export interface AppConfig {
   initials_mode: InitialsMode;
   gitnook: GitNookServerConfig;
   github: GitHubConfig;
+  default_clone_dir?: string;
+}
+
+export interface PathInspection {
+  exists: boolean;
+  is_dir: boolean;
+  is_git_repo: boolean;
+  is_empty: boolean;
+}
+
+export interface RemoteRepoItem {
+  provider: "gitnook" | "github" | string;
+  owner: string;
+  name: string;
+  full_name: string;
+  description: string;
+  is_private: boolean;
+  default_branch: string;
+  http_url: string;
+  ssh_url: string;
+  updated_at: string;
+  language: string;
+  stars: number;
 }
 
 export interface ChangedFile {

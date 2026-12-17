@@ -784,6 +784,256 @@ pub fn execute_commit_plan(
     Ok(executed)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PathInspection {
+    pub exists: bool,
+    pub is_dir: bool,
+    pub is_git_repo: bool,
+    pub is_empty: bool,
+}
+
+pub fn inspect_directory(path: &str) -> PathInspection {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return PathInspection {
+            exists: false,
+            is_dir: false,
+            is_git_repo: false,
+            is_empty: true,
+        };
+    }
+    let p = Path::new(trimmed);
+    if !p.exists() {
+        return PathInspection {
+            exists: false,
+            is_dir: false,
+            is_git_repo: false,
+            is_empty: true,
+        };
+    }
+    let is_dir = p.is_dir();
+    if !is_dir {
+        return PathInspection {
+            exists: true,
+            is_dir: false,
+            is_git_repo: false,
+            is_empty: false,
+        };
+    }
+    let is_git_repo = p.join(".git").exists();
+    let is_empty = fs::read_dir(p)
+        .map(|mut rd| rd.next().is_none())
+        .unwrap_or(false);
+    PathInspection {
+        exists: true,
+        is_dir: true,
+        is_git_repo,
+        is_empty,
+    }
+}
+
+fn validate_single_segment_name(name: &str, label: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(format!("{label} invalide"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_branch_name(branch: &str) -> Result<String, String> {
+    let trimmed = branch.trim();
+    if trimmed.is_empty() {
+        return Ok("main".to_string());
+    }
+    if trimmed.starts_with('-')
+        || trimmed.contains("..")
+        || trimmed.contains('~')
+        || trimmed.contains('^')
+        || trimmed.contains(':')
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Nom de branche invalide".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn init_git_repo(
+    parent_dir: &str,
+    folder_name: Option<&str>,
+    default_branch: &str,
+    create_readme: bool,
+    initial_commit: bool,
+) -> Result<String, String> {
+    let parent_trimmed = parent_dir.trim();
+    if parent_trimmed.is_empty() {
+        return Err("Choisis un dossier de destination".to_string());
+    }
+    let parent = Path::new(parent_trimmed);
+    if !parent.exists() || !parent.is_dir() {
+        return Err(format!("Dossier introuvable : {parent_trimmed}"));
+    }
+
+    let target_buf = if let Some(sub) = folder_name.map(str::trim).filter(|s| !s.is_empty()) {
+        let safe_sub = validate_single_segment_name(sub, "Nom de sous-dossier")?;
+        parent.join(safe_sub)
+    } else {
+        parent.to_path_buf()
+    };
+
+    if target_buf.join(".git").exists() {
+        return Err("Ce dossier est déjà un dépôt Git (.git présent)".to_string());
+    }
+
+    if !target_buf.exists() {
+        fs::create_dir_all(&target_buf)
+            .map_err(|e| format!("Création du dossier impossible : {e}"))?;
+    } else if !target_buf.is_dir() {
+        return Err("Le chemin cible existe déjà et n'est pas un dossier".to_string());
+    }
+
+    let branch = validate_branch_name(default_branch)?;
+    let target_str = target_buf.to_string_lossy().to_string();
+
+    // Try `git init -b <branch>` first, fall back for older git versions
+    if run_git(&target_str, &["init", "-b", &branch]).is_err() {
+        run_git(&target_str, &["init"])?;
+        let _ = run_git(
+            &target_str,
+            &["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")],
+        );
+    }
+
+    if create_readme {
+        let readme_path = target_buf.join("README.md");
+        if !readme_path.exists() {
+            let repo_title = target_buf
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Projet".to_string());
+            fs::write(&readme_path, format!("# {repo_title}\n"))
+                .map_err(|e| format!("Création du README.md impossible : {e}"))?;
+        }
+    }
+
+    if initial_commit {
+        run_git(&target_str, &["add", "-A"])?;
+        let has_staged = !Command::new("git")
+            .arg("-C")
+            .arg(&target_str)
+            .args(["diff", "--cached", "--quiet"])
+            .env("PATH", enriched_path())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(true);
+
+        if has_staged {
+            run_git(&target_str, &["commit", "-m", "Initial commit"])?;
+        } else {
+            run_git(
+                &target_str,
+                &["commit", "--allow-empty", "-m", "Initial commit"],
+            )?;
+        }
+    }
+
+    Ok(target_str)
+}
+
+pub fn clone_repo(
+    url: &str,
+    parent_dir: &str,
+    folder_name: &str,
+    server: &GitNookServerConfig,
+    github: &GitHubConfig,
+    resolved_gh_token: Option<&str>,
+) -> Result<String, String> {
+    let clean_url = url.trim();
+    validate_remote_url(clean_url)?;
+
+    let parent_trimmed = parent_dir.trim();
+    if parent_trimmed.is_empty() {
+        return Err("Choisis un dossier de destination".to_string());
+    }
+    let parent = Path::new(parent_trimmed);
+    if !parent.exists() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Création du dossier parent impossible : {e}"))?;
+    } else if !parent.is_dir() {
+        return Err("Le dossier de destination n'est pas valide".to_string());
+    }
+
+    let safe_folder = validate_single_segment_name(folder_name, "Nom du dossier cible")?;
+    let target = parent.join(&safe_folder);
+    let target_str = target.to_string_lossy().to_string();
+
+    if target.exists() {
+        if target.join(".git").exists() {
+            return Err(format!(
+                "Un dépôt Git existe déjà dans {target_str}. Tu peux l'ajouter directement."
+            ));
+        }
+        let is_empty = fs::read_dir(&target)
+            .map(|mut rd| rd.next().is_none())
+            .unwrap_or(false);
+        if !is_empty {
+            return Err(format!(
+                "Le dossier {target_str} existe déjà et n'est pas vide."
+            ));
+        }
+    }
+
+    let mut auth_args = git_auth_args_for_remote(clean_url, server, github);
+    if auth_args.is_empty() {
+        if let Some(tok) = resolved_gh_token.map(str::trim).filter(|t| !t.is_empty()) {
+            if let Some(origin) = parse_http_origin(clean_url) {
+                if origin == ("https".to_string(), "github.com".to_string()) {
+                    let cred = base64::engine::general_purpose::STANDARD
+                        .encode(format!("x-access-token:{tok}"));
+                    auth_args = vec![
+                        "-c".to_string(),
+                        format!("http.extraHeader=Authorization: Basic {cred}"),
+                    ];
+                }
+            }
+        }
+    }
+
+    let mut args = auth_args;
+    args.push("clone".to_string());
+    args.push("--".to_string());
+    args.push(clean_url.to_string());
+    args.push(target_str.clone());
+
+    let output = Command::new("git")
+        .arg("-c")
+        .arg("protocol.ext.allow=never")
+        .args(&args)
+        .env("PATH", enriched_path())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("Échec lancement git clone: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        return Err(if msg.is_empty() {
+            "Échec du clonage du dépôt".to_string()
+        } else {
+            redact_secrets(&msg)
+        });
+    }
+
+    Ok(target_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -837,5 +1087,37 @@ gitnook\thttps://gitnook.example.com/alice/demo.git (push)
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].0, "origin");
         assert_eq!(list[1].0, "gitnook");
+    }
+
+    #[test]
+    fn inspects_and_initializes_virgin_directory() {
+        let tmp = std::env::temp_dir().join(format!(
+            "gitnook-desktop-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&tmp).expect("create temp dir");
+        let tmp_str = tmp.to_string_lossy().to_string();
+
+        let before = inspect_directory(&tmp_str);
+        assert!(before.exists && before.is_dir && !before.is_git_repo && before.is_empty);
+
+        let created = init_git_repo(&tmp_str, Some("my-new-app"), "main", true, false)
+            .expect("init repo");
+        assert!(Path::new(&created).join(".git").exists());
+        assert!(Path::new(&created).join("README.md").exists());
+
+        let after = inspect_directory(&created);
+        assert!(after.exists && after.is_dir && after.is_git_repo && !after.is_empty);
+
+        // Re-initializing an existing git repo must fail
+        assert!(init_git_repo(&created, None, "main", false, false).is_err());
+
+        // Path traversal in subfolder name must fail
+        assert!(init_git_repo(&tmp_str, Some("../escape"), "main", false, false).is_err());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

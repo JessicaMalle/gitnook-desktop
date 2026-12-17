@@ -94,6 +94,8 @@ pub struct AppConfig {
     pub gitnook: GitNookServerConfig,
     #[serde(default)]
     pub github: GitHubConfig,
+    #[serde(default)]
+    pub default_clone_dir: String,
 }
 
 impl Default for AppConfig {
@@ -110,8 +112,24 @@ impl Default for AppConfig {
             initials_mode: default_initials_mode(),
             gitnook: GitNookServerConfig::default(),
             github: GitHubConfig::default(),
+            default_clone_dir: String::new(),
         }
     }
+}
+
+pub fn resolve_default_clone_dir(configured: &str) -> String {
+    let trimmed = configured.trim();
+    if !trimmed.is_empty() && Path::new(trimmed).is_dir() {
+        return trimmed.to_string();
+    }
+    if let Ok(home) = home_dir() {
+        let projects = home.join("Projects");
+        if projects.is_dir() {
+            return projects.to_string_lossy().to_string();
+        }
+        return home.to_string_lossy().to_string();
+    }
+    String::new()
 }
 
 const PALETTE: [&str; 6] = [

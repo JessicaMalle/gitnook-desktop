@@ -4,6 +4,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { api } from "./api";
+import { AddProjectModal } from "./components/AddProjectModal";
 import { CommitPreviewModal } from "./components/CommitPreviewModal";
 import { DiffViewer } from "./components/DiffViewer";
 import { ProjectAppearanceModal } from "./components/ProjectAppearanceModal";
@@ -62,6 +63,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [remotesOpen, setRemotesOpen] = useState(false);
   const [projectsMenuOpen, setProjectsMenuOpen] = useState(false);
+  const [addProjectOpen, setAddProjectOpen] = useState(false);
   const [appearanceProjectId, setAppearanceProjectId] = useState<string | null>(null);
   const [previewPlan, setPreviewPlan] = useState<{
     projectId: string;
@@ -508,20 +510,8 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const handleAddProject = async () => {
-    try {
-      const selected = await openDialog({
-        directory: true,
-        multiple: false,
-        title: "Choisir un dépôt Git",
-      });
-      if (typeof selected === "string" && selected) {
-        const nextCfg = await api.addProject(selected);
-        setConfig(nextCfg);
-      }
-    } catch (err) {
-      showToast({ kind: "error", title: "Impossible d'ajouter le dépôt", detail: String(err) });
-    }
+  const handleAddProject = () => {
+    setAddProjectOpen(true);
   };
 
   const handlePickProjectIcon = async (projectId: string) => {
@@ -666,7 +656,7 @@ export function App() {
         version={appVersion}
         onSelectProject={(id) => void handleSelectProject(id)}
         onOpenProjectsMenu={() => setProjectsMenuOpen(true)}
-        onAddProject={() => void handleAddProject()}
+        onAddProject={handleAddProject}
         onCustomizeProject={(id) => setAppearanceProjectId(id)}
         onPickProjectIcon={(id) => void handlePickProjectIcon(id)}
         onResetProjectVisual={(id) => void handleSetProjectLucideIcon(id, null)}
@@ -790,10 +780,22 @@ export function App() {
         projectIcons={projectIcons}
         onClose={() => setProjectsMenuOpen(false)}
         onSelectProject={(id) => void handleSelectProject(id)}
-        onAddProject={() => void handleAddProject()}
+        onAddProject={handleAddProject}
         onCustomizeProject={(id) => setAppearanceProjectId(id)}
         onRemoveProject={(id) => void handleRemoveProject(id)}
       />
+
+      {config && (
+        <AddProjectModal
+          open={addProjectOpen}
+          config={config}
+          onClose={() => setAddProjectOpen(false)}
+          onConfigUpdated={(nextCfg) => setConfig(nextCfg)}
+          onSelectProject={(id) => void handleSelectProject(id)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onNotify={(kind, title, detail) => showToast({ kind, title, detail })}
+        />
+      )}
 
       {toast && (
         <div className={`toast ${toast.kind}`} role="status">

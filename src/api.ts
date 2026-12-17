@@ -10,7 +10,9 @@ import type {
   GitHubLocalConfig,
   GitNookConnectionInfo,
   MultiPushResult,
+  PathInspection,
   PlannedCommit,
+  RemoteRepoItem,
   RepoStatus,
 } from "./types";
 
@@ -18,6 +20,22 @@ export const api = {
   loadConfig: () => invoke<AppConfig>("load_config"),
   saveConfig: (config: AppConfig) => invoke<AppConfig>("save_config", { config }),
   addProject: (path: string) => invoke<AppConfig>("add_project", { path }),
+  getDefaultCloneDir: () => invoke<string>("get_default_clone_dir"),
+  inspectDirectory: (path: string) => invoke<PathInspection>("inspect_directory", { path }),
+  initGitRepo: (params: {
+    parentDir: string;
+    folderName?: string | null;
+    defaultBranch: string;
+    createReadme: boolean;
+    initialCommit: boolean;
+  }) =>
+    invoke<AppConfig>("init_git_repo", {
+      parentDir: params.parentDir,
+      folderName: params.folderName ?? null,
+      defaultBranch: params.defaultBranch,
+      createReadme: params.createReadme,
+      initialCommit: params.initialCommit,
+    }),
   removeProject: (id: string) => invoke<AppConfig>("remove_project", { id }),
   setProjectPushTarget: (id: string, target: string) =>
     invoke<AppConfig>("set_project_push_target", { id, target }),
@@ -69,6 +87,7 @@ export const api = {
     isPrivate: boolean;
     protocol: "http" | "ssh";
   }) => invoke<string>("link_gitnook_repo", params),
+  listGitnookRepos: () => invoke<RemoteRepoItem[]>("list_gitnook_repos"),
 
   detectGithubConfig: () => invoke<GitHubLocalConfig>("detect_github_config"),
   testGithubConnection: (token: string) =>
@@ -81,6 +100,10 @@ export const api = {
     isPrivate: boolean;
     protocol: "https" | "ssh";
   }) => invoke<GitHubLinkResult>("link_github_repo", params),
+  listGithubRepos: () => invoke<RemoteRepoItem[]>("list_github_repos"),
+  searchGithubRepos: (query: string) => invoke<RemoteRepoItem[]>("search_github_repos", { query }),
+  cloneRemoteRepo: (params: { url: string; parentDir: string; folderName: string }) =>
+    invoke<AppConfig>("clone_remote_repo", params),
 
   checkCliAvailability: () => invoke<CliAvailability>("check_cli_availability"),
 };
