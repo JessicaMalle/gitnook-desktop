@@ -6,6 +6,8 @@ import type {
   CliAvailability,
   CommitInfo,
   ExecutedCommit,
+  GitHubLinkResult,
+  GitHubLocalConfig,
   GitNookConnectionInfo,
   MultiPushResult,
   PlannedCommit,
@@ -67,6 +69,18 @@ export const api = {
     isPrivate: boolean;
     protocol: "http" | "ssh";
   }) => invoke<string>("link_gitnook_repo", params),
+
+  detectGithubConfig: () => invoke<GitHubLocalConfig>("detect_github_config"),
+  testGithubConnection: (token: string) =>
+    invoke<string>("test_github_connection", { token }),
+  linkGithubRepo: (params: {
+    repoPath: string;
+    remoteName: string;
+    repoName: string;
+    description: string;
+    isPrivate: boolean;
+    protocol: "https" | "ssh";
+  }) => invoke<GitHubLinkResult>("link_github_repo", params),
 
   checkCliAvailability: () => invoke<CliAvailability>("check_cli_availability"),
 };

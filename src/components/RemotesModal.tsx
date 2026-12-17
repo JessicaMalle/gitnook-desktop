@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Globe, Loader2, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Github, Globe, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../api";
-import type { GitNookServerConfig, RemoteInfo } from "../types";
+import type { GitHubLocalConfig, GitNookServerConfig, RemoteInfo } from "../types";
 
 interface RemotesModalProps {
   open: boolean;
@@ -37,12 +37,46 @@ export function RemotesModal({
   const [gnRepoName, setGnRepoName] = useState(repoName);
   const [gnPrivate, setGnPrivate] = useState(true);
   const [gnProtocol, setGnProtocol] = useState<"http" | "ssh">("http");
+
+  const [ghLocal, setGhLocal] = useState<GitHubLocalConfig | null>(null);
+  const [detectingGh, setDetectingGh] = useState(false);
+  const [ghRemoteName, setGhRemoteName] = useState("origin");
+  const [ghRepoName, setGhRepoName] = useState(repoName);
+  const [ghPrivate, setGhPrivate] = useState(true);
+  const [ghProtocol, setGhProtocol] = useState<"https" | "ssh">("https");
+
   const [busy, setBusy] = useState(false);
+
+  const detectGithub = async () => {
+    setDetectingGh(true);
+    try {
+      const detected = await api.detectGithubConfig();
+      setGhLocal(detected);
+      setGhProtocol(detected.preferred_protocol === "ssh" ? "ssh" : "https");
+    } catch {
+      setGhLocal(null);
+    } finally {
+      setDetectingGh(false);
+    }
+  };
 
   useEffect(() => {
     setGnRepoName(repoName);
+    setGhRepoName(repoName);
     setEditingName(null);
-  }, [repoName, open]);
+    const origin = remotes.find((r) => r.name === "origin");
+    if (origin && !origin.url.toLowerCase().includes("github.com")) {
+      setGhRemoteName("github");
+    } else {
+      setGhRemoteName("origin");
+    }
+  }, [repoName, open, remotes]);
+
+  useEffect(() => {
+    if (open) {
+      void detectGithub();
+    }
+  }, [open]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -119,6 +153,32 @@ export function RemotesModal({
       onNotify("success", "Dépôt lié à GitNook !", url);
     } catch (err) {
       onNotify("error", "Échec liaison GitNook", String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLinkGitHub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ghLocal?.can_create_repo || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.linkGithubRepo({
+        repoPath,
+        remoteName: ghRemoteName.trim() || "origin",
+        repoName: ghRepoName.trim() || repoName,
+        description: "",
+        isPrivate: ghPrivate,
+        protocol: ghProtocol,
+      });
+      await onChanged();
+      onNotify(
+        "success",
+        res.created ? "Dépôt créé & lié à GitHub !" : "Dépôt GitHub existant lié !",
+        res.remote_url,
+      );
+    } catch (err) {
+      onNotify("error", "Échec liaison GitHub", String(err));
     } finally {
       setBusy(false);
     }
@@ -210,6 +270,108 @@ export function RemotesModal({
             ))
           )}
         </div>
+
+        {/* 1-Click Link to GitHub */}
+        <form className="section-card" onSubmit={(e) => void handleLinkGitHub(e)}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <strong style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+              <Github size={14} style={{ color: "var(--accent)" }} />
+              Lier à GitHub en 1 clic
+            </strong>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              {detectingGh ? (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 11.5, color: "var(--text-muted)" }}>
+                  <Loader2 size={12} className="spin" />
+                  Détection…
+                </span>
+              ) : ghLocal?.can_create_repo ? (
+                <>
+                  <span className="pill pill-accent">
+                    {ghLocal.username ? `@${ghLocal.username} · ` : ""}
+                    {ghLocal.source}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn-sm"
+                    title="Redétecter la configuration GitHub"
+                    onClick={() => void detectGithub()}
+                  >
+                    <RefreshCw size={12} />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenSettings();
+                  }}
+                >
+                  Configurer GitHub →
+                </button>
+              )}
+            </div>
+          </div>
+
+          {!ghLocal?.can_create_repo ? (
+            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+              {detectingGh ? (
+                "Recherche de ta configuration GitHub locale (gh CLI, trousseau Git, token)…"
+              ) : (
+                <>
+                  Aucune authentification GitHub détectée sur cette machine. Connecte-toi avec{" "}
+                  <code>gh auth login</code> ou ajoute un token GitHub dans les Réglages pour
+                  créer & lier un dépôt en 1 clic.
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <label className="field">
+                  <span className="field-label">Nom du remote</span>
+                  <input
+                    className="text-input"
+                    value={ghRemoteName}
+                    onChange={(e) => setGhRemoteName(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Nom du dépôt sur GitHub</span>
+                  <input
+                    className="text-input"
+                    value={ghRepoName}
+                    onChange={(e) => setGhRepoName(e.target.value)}
+                  />
+                </label>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={ghPrivate}
+                    onChange={(e) => setGhPrivate(e.target.checked)}
+                  />
+                  <span>Dépôt privé</span>
+                </label>
+                <select
+                  className="text-input"
+                  style={{ width: "auto", padding: "5px 9px" }}
+                  value={ghProtocol}
+                  onChange={(e) => setGhProtocol(e.target.value as "https" | "ssh")}
+                >
+                  <option value="https">HTTPS (auth locale)</option>
+                  <option value="ssh">SSH (clé locale)</option>
+                </select>
+                <button type="submit" className="btn-primary" disabled={busy}>
+                  {busy ? <Loader2 size={14} className="spin" /> : <Github size={14} />}
+                  Créer & lier
+                </button>
+              </div>
+            </>
+          )}
+        </form>
 
         {/* 1-Click Link to GitNook Server */}
         <form className="section-card" onSubmit={(e) => void handleLinkGitNook(e)}>

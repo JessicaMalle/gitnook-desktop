@@ -1,4 +1,4 @@
-use crate::config::GitNookServerConfig;
+use crate::config::{GitHubConfig, GitNookServerConfig};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -103,19 +103,22 @@ pub fn redact_secrets(input: &str) -> String {
         auth_idx = start + "[REDACTED]".len();
     }
 
-    // Redact GitNook HTTP Access Tokens (gnp_...)
-    let mut idx = 0;
-    while let Some(rel) = out[idx..].find("gnp_") {
-        let start = idx + rel;
-        let end = out[start..]
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .map(|r| start + r)
-            .unwrap_or(out.len());
-        if end > start + 4 {
-            out.replace_range(start..end, "gnp_[REDACTED]");
-            idx = start + "gnp_[REDACTED]".len();
-        } else {
-            idx = start + 4;
+    // Redact GitNook & GitHub tokens (gnp_..., ghp_..., gho_..., ghu_..., ghs_..., github_pat_...)
+    for prefix in ["gnp_", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_"] {
+        let mut idx = 0;
+        while let Some(rel) = out[idx..].find(prefix) {
+            let start = idx + rel;
+            let end = out[start..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .map(|r| start + r)
+                .unwrap_or(out.len());
+            if end > start + prefix.len() {
+                let replacement = format!("{prefix}[REDACTED]");
+                out.replace_range(start..end, &replacement);
+                idx = start + replacement.len();
+            } else {
+                idx = start + prefix.len();
+            }
         }
     }
 
@@ -233,6 +236,33 @@ pub fn git_auth_args_for_url(remote_url: &str, server: &GitNookServerConfig) -> 
         server.username.trim()
     };
     let cred = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{tok}"));
+    vec![
+        "-c".to_string(),
+        format!("http.extraHeader=Authorization: Basic {cred}"),
+    ]
+}
+
+/// Injects scoped in-memory HTTP Basic Auth for GitNook or a manually configured GitHub token.
+pub fn git_auth_args_for_remote(
+    remote_url: &str,
+    server: &GitNookServerConfig,
+    github: &GitHubConfig,
+) -> Vec<String> {
+    let gn_args = git_auth_args_for_url(remote_url, server);
+    if !gn_args.is_empty() {
+        return gn_args;
+    }
+    let gh_tok = github.token.trim();
+    if gh_tok.is_empty() {
+        return Vec::new();
+    }
+    let Some(remote_origin) = parse_http_origin(remote_url) else {
+        return Vec::new();
+    };
+    if remote_origin != ("https".to_string(), "github.com".to_string()) {
+        return Vec::new();
+    }
+    let cred = base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{gh_tok}"));
     vec![
         "-c".to_string(),
         format!("http.extraHeader=Authorization: Basic {cred}"),
@@ -561,6 +591,7 @@ pub fn git_push(
     repo_path: &str,
     target: &str,
     server: &GitNookServerConfig,
+    github: &GitHubConfig,
 ) -> Result<MultiPushResult, String> {
     validate_git_repo(repo_path)?;
     let branch = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])?
@@ -589,7 +620,7 @@ pub fn git_push(
     let mut results = Vec::new();
 
     for (idx, rem) in targets.iter().enumerate() {
-        let mut args = git_auth_args_for_url(&rem.url, server);
+        let mut args = git_auth_args_for_remote(&rem.url, server, github);
         args.push("push".to_string());
         if !rem.has_tracking && (!has_upstream || idx == 0) {
             args.push("-u".to_string());
@@ -627,7 +658,11 @@ pub fn git_push(
     Ok(MultiPushResult { branch, results })
 }
 
-pub fn git_fetch_all(repo_path: &str, server: &GitNookServerConfig) -> Result<String, String> {
+pub fn git_fetch_all(
+    repo_path: &str,
+    server: &GitNookServerConfig,
+    github: &GitHubConfig,
+) -> Result<String, String> {
     validate_git_repo(repo_path)?;
     let raw = run_git(repo_path, &["remote", "-v"]).unwrap_or_default();
     let remotes = parse_remotes_output(&raw);
@@ -636,7 +671,7 @@ pub fn git_fetch_all(repo_path: &str, server: &GitNookServerConfig) -> Result<St
     }
     let mut errors = Vec::new();
     for (name, url) in &remotes {
-        let mut args = git_auth_args_for_url(url, server);
+        let mut args = git_auth_args_for_remote(url, server, github);
         args.push("fetch".to_string());
         args.push("--prune".to_string());
         args.push(name.clone());
@@ -655,6 +690,7 @@ pub fn git_pull(
     repo_path: &str,
     remote: Option<&str>,
     server: &GitNookServerConfig,
+    github: &GitHubConfig,
 ) -> Result<String, String> {
     validate_git_repo(repo_path)?;
     let branch = run_git(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])?
@@ -668,7 +704,7 @@ pub fn git_pull(
         .or_else(|| remotes.first());
 
     let mut args = if let Some((_, url)) = chosen {
-        git_auth_args_for_url(url, server)
+        git_auth_args_for_remote(url, server, github)
     } else {
         Vec::new()
     };

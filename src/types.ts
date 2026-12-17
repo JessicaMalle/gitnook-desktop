@@ -25,6 +25,28 @@ export interface GitNookServerConfig {
   ssh_port: number;
 }
 
+export interface GitHubConfig {
+  username: string;
+  token: string;
+}
+
+export interface GitHubLocalConfig {
+  detected: boolean;
+  authenticated: boolean;
+  can_create_repo: boolean;
+  username: string;
+  source: string;
+  preferred_protocol: "https" | "ssh";
+  gh_installed: boolean;
+  ssh_available: boolean;
+}
+
+export interface GitHubLinkResult {
+  remote_url: string;
+  created: boolean;
+  username: string;
+}
+
 export interface AppConfig {
   projects: ProjectEntry[];
   active_project_id: string | null;
@@ -36,6 +58,7 @@ export interface AppConfig {
   theme: "system" | "light" | "dark";
   initials_mode: InitialsMode;
   gitnook: GitNookServerConfig;
+  github: GitHubConfig;
 }
 
 export interface ChangedFile {

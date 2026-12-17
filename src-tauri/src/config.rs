@@ -70,6 +70,13 @@ impl Default for GitNookServerConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct GitHubConfig {
+    pub username: String,
+    pub token: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -85,6 +92,8 @@ pub struct AppConfig {
     #[serde(default = "default_initials_mode")]
     pub initials_mode: String,
     pub gitnook: GitNookServerConfig,
+    #[serde(default)]
+    pub github: GitHubConfig,
 }
 
 impl Default for AppConfig {
@@ -100,6 +109,7 @@ impl Default for AppConfig {
             theme: "system".to_string(),
             initials_mode: default_initials_mode(),
             gitnook: GitNookServerConfig::default(),
+            github: GitHubConfig::default(),
         }
     }
 }

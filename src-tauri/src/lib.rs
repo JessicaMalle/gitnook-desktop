@@ -1,6 +1,7 @@
 mod ai;
 mod config;
 mod git;
+mod github;
 
 use ai::{AiPlanResponse, CliAvailability};
 use config::{
@@ -9,6 +10,7 @@ use config::{
     validate_lucide_icon_name, AppConfig, GitNookServerConfig, ProjectEntry,
 };
 use git::{CommitInfo, ExecutedCommit, MultiPushResult, PlannedCommit, RepoStatus};
+use github::{GitHubLinkResult, GitHubLocalConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -272,7 +274,7 @@ fn remove_remote(repo_path: String, name: String) -> Result<(), String> {
 #[tauri::command]
 async fn git_fetch_all(repo_path: String) -> Result<String, String> {
     let cfg = load_config_from_disk()?;
-    tokio::task::spawn_blocking(move || git::git_fetch_all(&repo_path, &cfg.gitnook))
+    tokio::task::spawn_blocking(move || git::git_fetch_all(&repo_path, &cfg.gitnook, &cfg.github))
         .await
         .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
@@ -291,18 +293,22 @@ async fn git_push(
             .map(|p| p.push_target.clone())
             .unwrap_or_else(|| "__all__".to_string())
     });
-    tokio::task::spawn_blocking(move || git::git_push(&path, &chosen_target, &cfg.gitnook))
-        .await
-        .map_err(|e| format!("Tâche interrompue: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        git::git_push(&path, &chosen_target, &cfg.gitnook, &cfg.github)
+    })
+    .await
+    .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
 async fn git_pull(repo_path: Option<String>, remote: Option<String>) -> Result<String, String> {
     let cfg = load_config_from_disk()?;
     let path = resolve_active_repo_path(&cfg, repo_path)?;
-    tokio::task::spawn_blocking(move || git::git_pull(&path, remote.as_deref(), &cfg.gitnook))
-        .await
-        .map_err(|e| format!("Tâche interrompue: {e}"))?
+    tokio::task::spawn_blocking(move || {
+        git::git_pull(&path, remote.as_deref(), &cfg.gitnook, &cfg.github)
+    })
+    .await
+    .map_err(|e| format!("Tâche interrompue: {e}"))?
 }
 
 #[tauri::command]
@@ -427,6 +433,46 @@ async fn link_gitnook_repo(
 }
 
 #[tauri::command]
+async fn detect_github_config() -> Result<GitHubLocalConfig, String> {
+    let cfg = load_config_from_disk()?;
+    tokio::task::spawn_blocking(move || github::detect_github_local_config(&cfg.github))
+        .await
+        .map_err(|e| format!("Tâche interrompue: {e}"))
+}
+
+#[tauri::command]
+async fn test_github_connection(token: String) -> Result<String, String> {
+    github::fetch_github_username(&token).await
+}
+
+#[tauri::command]
+async fn link_github_repo(
+    repo_path: String,
+    remote_name: String,
+    repo_name: String,
+    description: String,
+    is_private: bool,
+    protocol: String,
+) -> Result<GitHubLinkResult, String> {
+    let mut cfg = load_config_from_disk()?;
+    let result = github::link_github_repo(
+        &repo_path,
+        &remote_name,
+        &repo_name,
+        &description,
+        is_private,
+        &protocol,
+        &cfg.github,
+    )
+    .await?;
+    if !cfg.github.token.trim().is_empty() && cfg.github.username != result.username {
+        cfg.github.username = result.username.clone();
+        let _ = save_config_to_disk(&cfg);
+    }
+    Ok(result)
+}
+
+#[tauri::command]
 async fn check_cli_availability() -> CliAvailability {
     ai::check_cli_availability().await
 }
@@ -539,6 +585,9 @@ pub fn run() {
             git_pull,
             test_gitnook_connection,
             link_gitnook_repo,
+            detect_github_config,
+            test_github_connection,
+            link_github_repo,
             check_cli_availability,
         ])
         .run(tauri::generate_context!())

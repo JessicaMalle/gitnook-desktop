@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Cpu, Globe, ImagePlus, Loader2, Palette, Sparkles, Trash2, X } from "lucide-react";
+import { Check, Cpu, Github, Globe, ImagePlus, Loader2, Palette, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { api } from "../api";
-import type { AiProvider, AppConfig, CliAvailability } from "../types";
+import type { AiProvider, AppConfig, CliAvailability, GitHubLocalConfig } from "../types";
 import { INITIALS_MODES, computeProjectInitials } from "../utils/initials";
 import { getContrastForeground, getLucideIconById } from "../utils/projectIcons";
 
@@ -35,11 +35,32 @@ export function SettingsModal({
   const [draft, setDraft] = useState<AppConfig>(config);
   const [testingGn, setTestingGn] = useState(false);
   const [gnStatus, setGnStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [ghLocal, setGhLocal] = useState<GitHubLocalConfig | null>(null);
+  const [detectingGh, setDetectingGh] = useState(false);
+  const [testingGh, setTestingGh] = useState(false);
+  const [ghStatus, setGhStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const refreshGithubDetection = async () => {
+    setDetectingGh(true);
+    try {
+      const info = await api.detectGithubConfig();
+      setGhLocal(info);
+    } catch {
+      setGhLocal(null);
+    } finally {
+      setDetectingGh(false);
+    }
+  };
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
-      setDraft(config);
+      setDraft({
+        ...config,
+        github: config.github ?? { username: "", token: "" },
+      });
       setGnStatus(null);
+      setGhStatus(null);
+      void refreshGithubDetection();
     }
     wasOpenRef.current = open;
   }, [open, config]);
@@ -152,6 +173,28 @@ export function SettingsModal({
     }
   };
 
+  const handleTestGitHub = async () => {
+    const token = draft.github?.token ?? "";
+    if (!token.trim()) return;
+    setTestingGh(true);
+    setGhStatus(null);
+    try {
+      const username = await api.testGithubConnection(token);
+      setDraft((prev) => ({
+        ...prev,
+        github: {
+          ...(prev.github ?? { username: "", token: "" }),
+          username,
+        },
+      }));
+      setGhStatus({ ok: true, msg: `Connecté à GitHub en tant que ${username}` });
+    } catch (err) {
+      setGhStatus({ ok: false, msg: String(err) });
+    } finally {
+      setTestingGh(false);
+    }
+  };
+
   return (
     <dialog ref={dialogRef} aria-labelledby="settings-title" onClose={onClose}>
       <div className="dialog-header">
@@ -221,6 +264,92 @@ export function SettingsModal({
               }}
             >
               {gnStatus.msg}
+            </div>
+          )}
+        </div>
+
+        {/* GitHub (détection auto + token optionnel) */}
+        <div className="section-card">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <strong style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+              <Github size={15} style={{ color: "var(--accent)" }} />
+              GitHub (détection automatique locale)
+            </strong>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: "4px 8px", fontSize: 11.5 }}
+              disabled={detectingGh}
+              onClick={() => void refreshGithubDetection()}
+            >
+              {detectingGh ? <Loader2 size={12} className="spin" /> : <RefreshCw size={12} />}
+              Redétecter
+            </button>
+          </div>
+          <div style={{ fontSize: 12, color: ghLocal?.authenticated ? "var(--success)" : "var(--text-muted)" }}>
+            {detectingGh ? (
+              "Détection de la configuration GitHub locale…"
+            ) : ghLocal?.authenticated ? (
+              <>
+                Détecté via <strong>{ghLocal.source}</strong>
+                {ghLocal.username ? (
+                  <>
+                    {" "}— compte <strong>@{ghLocal.username}</strong>
+                  </>
+                ) : null}{" "}
+                ({ghLocal.preferred_protocol.toUpperCase()})
+              </>
+            ) : (
+              <>
+                Aucune session GitHub détectée automatiquement (<code>gh auth login</code> ou trousseau Git).
+                Tu peux aussi renseigner un token personnel ci-dessous en secours.
+              </>
+            )}
+          </div>
+          <label className="field">
+            <span className="field-label">Token GitHub optionnel (remplace la détection auto si renseigné)</span>
+            <input
+              type="password"
+              className="text-input"
+              placeholder="ghp_... ou github_pat_... (laisser vide pour utiliser gh CLI)"
+              value={draft.github?.token ?? ""}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  github: {
+                    ...(draft.github ?? { username: "", token: "" }),
+                    token: e.target.value,
+                  },
+                })
+              }
+            />
+          </label>
+          {(draft.github?.token ?? "").trim().length > 0 && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={testingGh}
+                onClick={() => void handleTestGitHub()}
+              >
+                {testingGh ? <Loader2 size={13} className="spin" /> : <Check size={13} />}
+                Tester le token GitHub
+              </button>
+              {draft.github?.username && (
+                <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                  Compte : <strong>@{draft.github.username}</strong>
+                </span>
+              )}
+            </div>
+          )}
+          {ghStatus && (
+            <div
+              style={{
+                fontSize: 11.5,
+                color: ghStatus.ok ? "var(--success)" : "var(--danger)",
+              }}
+            >
+              {ghStatus.msg}
             </div>
           )}
         </div>
